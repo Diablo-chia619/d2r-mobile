@@ -75,6 +75,9 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     // 画面外的怪（CamThreats）：每条 5 个数，返回条数
     // Monsters off the picture (CamThreats): 5 numbers each, returns the count
     static native int nativeCamThreats(float[] out);
+    // 怪物伤害飘字（DamageNumbers）：每条 4 个数（屏幕 x、y、伤害点数、已存在毫秒），返回条数
+    // Monster damage numbers (DamageNumbers): 4 numbers each (screen x, y, damage points, age in ms), returns the count
+    static native int nativeDamageEvents(float[] out);
     // 小地图上的朝向箭头（CamThreats）：4 个数，返回 1 = 该画
     // Heading arrow on the minimap (CamThreats): 4 numbers, returns 1 = draw it
     static native int nativeCamHeading(float[] out);
@@ -99,6 +102,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     private CamSensor camSensor;
     private CamButtons camButtons;
     private CamThreats camThreats;
+    private DamageNumbers damageNumbers;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -421,6 +425,10 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             camButtons = new CamButtons(this); gameFrame.addView(camButtons, new FrameLayout.LayoutParams(-1, -1)); }
         if (camButtons != null) camButtons.start();
         if (camThreats != null) camThreats.start();
+        // 怪物伤害飘字放在最上层：只在怪头顶飘数字，不收触摸
+        // Monster damage numbers go on the topmost layer: numbers over monsters, no touches
+        if (damageNumbers == null) { damageNumbers = new DamageNumbers(this); gameFrame.addView(damageNumbers, new FrameLayout.LayoutParams(-1, -1)); }
+        if (damageNumbers != null) damageNumbers.start();
         nativeFocus(3);
     }
 
@@ -631,8 +639,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     @Override public void onDisplayAdded(int id) { updateRefresh(); }
     @Override public void onDisplayRemoved(int id) { updateRefresh(); }
     @Override public void onDisplayChanged(int id) { updateRefresh(); }
-    @Override protected void onResume() { super.onResume(); resumed = true; immersive(); startHost(); updateRefresh(); if (started) { nativeFocus(3); if (touchOverlay != null && bootFailure == 0) applyPadMode(PadInput.isPadMode()); if (camSensor != null) camSensor.start(nativeCamSensor()); if (camButtons != null) camButtons.start(); if (camThreats != null) camThreats.start(); } }
-    @Override protected void onPause() { resumed = false; if (camSensor != null) camSensor.stop(); if (camButtons != null) camButtons.stop(); if (camThreats != null) camThreats.stop(); if (inputDialog != null) inputDialog.dismiss(); releaseTouches(); PadInput.reset(); if (touchOverlay != null) touchOverlay.setInputEnabled(false); if (started) nativeFocus(0); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; immersive(); startHost(); updateRefresh(); if (started) { nativeFocus(3); if (touchOverlay != null && bootFailure == 0) applyPadMode(PadInput.isPadMode()); if (camSensor != null) camSensor.start(nativeCamSensor()); if (camButtons != null) camButtons.start(); if (camThreats != null) camThreats.start(); if (damageNumbers != null) damageNumbers.start(); } }
+    @Override protected void onPause() { resumed = false; if (camSensor != null) camSensor.stop(); if (camButtons != null) camButtons.stop(); if (camThreats != null) camThreats.stop(); if (damageNumbers != null) damageNumbers.stop(); if (inputDialog != null) inputDialog.dismiss(); releaseTouches(); PadInput.reset(); if (touchOverlay != null) touchOverlay.setInputEnabled(false); if (started) nativeFocus(0); super.onPause(); }
     @Override protected void onStart() { super.onStart(); if (started) nativeFocus(2); }
     @Override protected void onStop() { if (started) nativeFocus(1); com.xiaoboluo.d2r.widget.HeroWidgetProvider.requestUpdate(this); super.onStop(); }
     @Override protected void onDestroy() { if (displays != null) displays.unregisterDisplayListener(this); if (inputDialog != null) inputDialog.dismiss(); if (current.get() == this) current.clear(); super.onDestroy(); }

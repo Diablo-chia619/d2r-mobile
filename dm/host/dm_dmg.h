@@ -1,0 +1,28 @@
+// 怪物伤害飘字：后端只负责「把一次掉血变成屏幕坐标」，前端只负责画。
+// 数据来源是 diag.c 的 dmg_poll_tick（服务端拍每拍比怪物表生命）：不解析伤害事件、不猜结构偏移，
+// 掉血的那只就是受击目标，伤害 = 前后生命差（1/256 定点）。
+// 已知限制：服务端拍 25 次/秒，同一拍里挨的几下会合并成一个数字；伤害事件里本来就没有攻击者 / miss / 暴击标志，
+// 所以这里不区分谁打的、也不区分暴击。
+// Monster damage numbers: the back end only turns one life drop into a screen position, the front end only draws it.
+// The source is dmg_poll_tick in diag.c (each server tick compares monster-table life): no damage-event parsing, no
+// struct-offset guessing -- the monster that lost life is the target, and the damage is the life drop (1/256 fixed point).
+// Known limits: the server ticks 25 times a second, so several hits within one tick merge into one number; the damage
+// event carries no attacker / miss / critical flag anyway, so none of those are represented here.
+#ifndef DM_DMG_H
+#define DM_DMG_H
+#include <stdint.h>
+
+typedef struct {
+    float sx, sy;        // 归一化屏幕坐标（0..1，y 向下） | normalized screen position (0..1, y down)
+    uint32_t dmg;        // 伤害点数（已从 1/256 定点换算） | damage in points (converted from the 1/256 fixed point)
+    int64_t born_ms;     // 产生时刻（CLOCK_MONOTONIC 毫秒） | when it happened (CLOCK_MONOTONIC ms)
+    int tier;            // 0 普通 / 1 精英 / 2 Boss（dm_threat_tier） | 0 normal / 1 elite / 2 boss
+} dm_dmg_ev;
+
+#define DM_DMG_SLOTS 64
+#define DM_DMG_LIFE_MS 1500     // 超过这么久的事件前端不再理会 | events older than this are ignored by the front end
+
+void dm_dmg_push_xy(float nx, float ny, uint32_t dmg_fixed, int tier);   // 游戏线程：记一个已投影的伤害数字 | game thread: record one projected number
+int dm_dmg_take(dm_dmg_ev *out, int max);                               // 前端线程：取当前存活的全部事件 | front end: copy the live events
+int64_t dm_dmg_now_ms(void);                                            // 单调毫秒（前端算 age 用） | monotonic ms (for the front end's age)
+#endif

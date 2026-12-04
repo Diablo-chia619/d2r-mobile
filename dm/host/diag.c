@@ -8,6 +8,8 @@
 #include "dm_hud_exp.h"
 #include "dm_elysium.h"
 #include "dm_bossrush.h"
+#include "dm_dmg.h"
+#include "dm_unit.h"
 #include <TargetConditionals.h>
 #include <fcntl.h>
 #include <dirent.h>
@@ -643,6 +645,128 @@ static int stat_read(uint64_t unit, uint32_t want, uint32_t *value) {
     return 0;
 }
 
+// ---------- 怪物伤害飘字：服务端拍每拍比怪物生命，掉血的那只就是受击目标 ----------
+// 为什么不用伤害事件（观测门 23 @ main 0x7d5128）：事件结构在不同伤害来源下布局不一样（普通攻击那批 +0xb0 是垃圾值、
+// 低级角色一条都出不来），按结构扫单位会撞到精英怪 / 尸体的指针——真机上表现为「数字飘在没挨打的怪身上、甚至飘在尸体上」。
+// 轮询没有这个问题：只认活着的怪（模式 ≠ 0 垂死 / 12 已死），掉血的那只就是目标，死怪直接从表里踢出去；
+// 玩家不在怪物表里，佣兵按类号排除。
+// Monster damage numbers: each server tick compares monster-table life, and the monster that lost life is the target.
+// Why not the damage event (observation gate 23 at main 0x7d5128): the event struct is laid out differently per damage
+// source (basic attacks carry junk at +0xb0 and the low-level character produced nothing at all), and scanning the struct
+// for a unit pointer runs into elite / corpse pointers -- on the real device numbers appeared over monsters that were not
+// hit, and over corpses. Polling has no such problem: only living monsters count (mode != 0 dying / 12 dead), the one that
+// lost life is the target, and dead monsters are dropped from the table. The player is not in the monster table, and
+// mercenaries are excluded by class id.
+
+// 客户端单位 = 服务端单位按 id 在客户端表里的那一份：main+0x2d603a0 + 类型 × 0x400，128 个桶按 id 低 7 位，
+// 桶链 next = +0x158；单位 +0 类型、+4 类号、+8 id、+0xc 模式（同 dm_kills.c 的 client_has / row_of、本文件的 state_dump_monsters）。
+// 别用 +4 当 id：那是类号，同一种怪全一样，会命中的是链上第一个同类单位（数字飘到别的怪 / 尸体上）。
+// Client copy of a server unit, looked up by id: main+0x2d603a0 + type * 0x400, 128 buckets by the low 7 bits of the id,
+// chain next = +0x158; a unit has type at +0, class id at +4, unit id at +8, mode at +0xc (same as client_has / row_of in
+// dm_kills.c and state_dump_monsters in this file). Do not match on +4: that is the class id, identical for every monster
+// of the same kind, so the first same-class unit in the chain would hit (the number lands on another monster or a corpse).
+static uint64_t find_client_unit(uint8_t *mb, uint32_t type, uint32_t id) {
+    if (!mb || type > 5) return 0;
+    uint64_t u = 0;
+    if (!tk_rd((uint64_t)(uintptr_t)(mb + 0x2d603a0 + type * 0x400 + (uint64_t)(id & 0x7f) * 8), &u, 8) || !u) return 0;
+    for (int k = 0; u && k < 64; k++) {
+        uint32_t uid = 0;
+        if (tk_rd(u + 8, &uid, 4) && uid == id) return u;
+        if (!tk_rd(u + 0x158, &u, 8)) break;
+    }
+    return 0;
+}
+
+// 佣兵类号（同 cam_threats_tick / DM_TEST_MERC_HP 那份名单）：佣兵掉血不飘字。
+// Mercenary class ids (the same list as cam_threats_tick / DM_TEST_MERC_HP): their life drops produce no numbers.
+static int is_merc_cls(uint32_t cls) { return cls == 271 || cls == 338 || cls == 359 || cls == 560 || cls == 561; }
+
+static int64_t dmg_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+
+// 每拍：遍历服务端怪物表（类型 1 = G + 0x2230 + 0x400），记住每只活怪的生命；两次之间掉了多少就是这一拍的伤害。
+// 生命是 1/256 定点（stat 6）。投影走游戏自己的「单位 → 屏幕」main+0x90d110（名字牌 / 地上物品名同一套），
+// 只认客户端那一份单位——服务端那份没有渲染组件，游戏一律拒绝。
+// 三条防崩规矩（skill screen-projection-overlay）：① 只在游戏线程调（本函数在服务端拍里）；
+// ② 换图后静默 2 秒（加载期间单位表还是旧关卡的，投影会崩在 main+0x13493c）；③ 客户端单位拿不到就不投影。
+// Per tick: walk the server monster table (type 1 = G + 0x2230 + 0x400) and remember each living monster's life; the drop
+// between two ticks is that tick's damage. Life is 1/256 fixed point (stat 6). Projection goes through the game's own
+// "unit -> screen" main+0x90d110 (the one nameplates / ground item names use) and only accepts the client-side unit --
+// the server copy has no render component and the game rejects it.
+// Three crash rules (skill screen-projection-overlay): (1) only call on the game thread (this runs in the server tick);
+// (2) stay silent for 2 s after a level change (the table still holds the old level while loading, and projection crashes
+// inside main+0x13493c); (3) no client unit, no projection.
+static void dmg_poll_tick(uint64_t G, uint64_t player, uint8_t *mb) {
+    static int off = -1;
+    if (off < 0) { const char *e = getenv("DM_DMG_FLOAT_OFF"); off = e && e[0] != '0'; }
+    if (off || !G || !mb || !player) return;
+    uint64_t scene = 0;
+    if (!tk_rd((uint64_t)(uintptr_t)(mb + 0x2e2a698), &scene, 8) || !scene) return;
+    int dm_screen_real(int *w, int *h);
+    int dm_ui_proj_dy(void);
+    int dm_threat_tier(uint64_t unit);
+    int W = 0, H = 0;
+    if (!dm_screen_real(&W, &H) || W <= 0 || H <= 0) return;
+    static int lv_seen, lv_at;
+    int lv = dm_unit_level(player);
+    int now = (int)(dmg_now_ms() & 0x3fffffff);
+    if (lv != lv_seen) { lv_seen = lv; lv_at = now; }
+    if (now - lv_at < 2000 && now >= lv_at) return;   // 换图后 2 秒静默 | 2 s of silence after a level change
+    int probe = getenv("DM_DEBUG_DMG") != NULL;
+    int debug = getenv("DM_DEBUG_FLOAT") != NULL;
+    static int dbg;
+    enum { DMG_SLOTS = 256, PROBE_SLOTS = 512 };
+    static struct { uint32_t id; int32_t hp; uint32_t seen; } last[DMG_SLOTS];
+    static int nlast;
+    static uint32_t tick_no;
+    static struct { uint32_t id, mode, cls; } pm[PROBE_SLOTS];
+    static int npm;
+    tick_no++;
+    int (*get)(uint64_t, int, int) = (int (*)(uint64_t, int, int))(mb + 0x5b9290);
+    int (*proj)(uint64_t, uint64_t, float *, int) = (int (*)(uint64_t, uint64_t, float *, int))(mb + 0x90d110);
+    for (int b = 0; b < 128; b++) {
+        uint64_t u = 0;
+        if (!tk_rd(G + 0x2230 + 0x400 + (uint64_t)(8 * b), &u, 8)) continue;
+        for (int guard = 0; u && guard < 512; guard++) {
+            uint32_t cls = 0, id = 0, mode = 0;
+            tk_rd(u + 4, &cls, 4); tk_rd(u + 8, &id, 4); tk_rd(u + 0xc, &mode, 4);
+            int alive = (mode != 0 && mode != 12) && !is_merc_cls(cls);
+            int32_t hp = alive ? get(u, 6, 0) : 0;
+            if (probe) {   // 模式枚举探针：只在变化时打一行（打一只精英从活到死，日志里就是它完整的模式序列） | mode probe: one line per change
+                int pf = -1;
+                for (int i = 0; i < npm; i++) if (pm[i].id == id) { pf = i; break; }
+                if (pf < 0) { if (npm >= PROBE_SLOTS) npm = 0; pm[npm].id = id; pm[npm].mode = mode; pm[npm].cls = cls; npm++; }
+                else if (pm[pf].mode != mode || pm[pf].cls != cls) {
+                    LOG("[dmprobe] id=%u 类号 %u→%u mode %u→%u 生命=%d 档=%d", id, pm[pf].cls, cls, pm[pf].mode, mode, hp, dm_threat_tier(u));
+                    pm[pf].mode = mode; pm[pf].cls = cls;
+                }
+            }
+            int found = -1;
+            for (int i = 0; i < nlast; i++) if (last[i].id == id) { found = i; break; }
+            if (alive && hp > 0) {
+                if (found >= 0) {
+                    if (last[found].hp > hp) {
+                        uint32_t dmg = (uint32_t)(last[found].hp - hp);
+                        uint64_t cu = find_client_unit(mb, 1, id);
+                        float out[2] = {0, 0};
+                        if (cu && proj(scene, cu, out, 1)) {
+                            out[1] += dm_ui_proj_dy();
+                            dm_dmg_push_xy(out[0] / W, out[1] / H, dmg, dm_threat_tier(u));
+                            if (debug && dbg < 60) { dbg++; LOG("[poll#%d] id=%u 类号=%u mode=%u 掉血=%u 点=%.1f 屏=%.0f,%.0f", dbg, id, cls, mode, dmg, dmg / 256.0, out[0], out[1]); }
+                        } else if (debug && dbg < 60) { dbg++; LOG("[poll#%d] id=%u 类号=%u 掉血=%u 但不可投影（客户端单位=0x%llx）", dbg, id, cls, dmg, (unsigned long long)cu); }
+                    }
+                    last[found].hp = hp; last[found].seen = tick_no;
+                } else if (nlast < DMG_SLOTS) {
+                    last[nlast].id = id; last[nlast].hp = hp; last[nlast].seen = tick_no; nlast++;
+                }
+            } else if (found >= 0) {
+                last[found] = last[--nlast];   // 死了 / 消失 / 佣兵：踢出表，下次满血不算掉血 | dead, gone or mercenary: drop the entry
+            }
+            if (!tk_rd(u + 0x158, &u, 8)) break;
+        }
+    }
+    for (int i = nlast - 1; i >= 0; i--) if (last[i].seen != tick_no) last[i] = last[--nlast];   // 离开视野的踢出（否则表满了新怪进不来） | drop entries not seen this tick
+}
+
 // 测试开关 DM_TEST_HP1=1：每拍把受控玩家的生命（stat 6）压到 1 点，挨一下就死——造死亡画面用（触屏用例验「继续」按钮），产品不设
 // Test switch DM_TEST_HP1=1: every tick push the controlled player's life (stat 6) down to 1 point so one hit kills -- for producing the death screen (touch test cases verify the 「继续」(Continue) button); not set in the product
 static uint32_t g_hp1_to = 256;   // DM_TEST_HP1=<生命定点值，缺省 256 = 1 点；0 = 直接归零> | DM_TEST_HP1=<life fixed-point value, default 256 = 1 point; 0 = straight to zero>
@@ -1050,7 +1174,8 @@ static void hud_tick(uint64_t G) {        // 每拍：受控玩家等级 / 本�
     { void dm_autobuff_srv_tick(uint8_t *, uint64_t, uint64_t); if (main && player) DM_PROF(1, "s.autobuff", dm_autobuff_srv_tick((uint8_t *)main->base, G, player)); }   // 增益技能自动补：放主线程点名的技能 | Buff auto-recast: cast the skill named by the main thread
     { void dm_pouch_srv_tick(uint8_t *, uint64_t, uint64_t); if (main) DM_PROF(1, "s.pouch", dm_pouch_srv_tick((uint8_t *)main->base, G, player)); }
     { void dm_cloudmerge_srv_tick(uint8_t *, uint64_t, uint64_t); if (main) DM_PROF(1, "s.cloudmerge", dm_cloudmerge_srv_tick((uint8_t *)main->base, G, player)); }   // iCloud 收件箱局内并回（dm_cloudmerge.c）；不在局内 player 为 0   // 百宝囊收 / 放、存放的系统提示（dm_pouch.c）；不在局内 player 为 0   // 编年史仓库存取（dm_vault.c）；同上 | iCloud inbox in-game merge (dm_cloudmerge.c); player is 0 when not in game   // System notices for pouch take / put and deposit (dm_pouch.c); player is 0 when not in game   // Chronicle stash take / store (dm_vault.c); same as above
-    if (main && player) DM_PROF(1, "s.kills", dm_kills_tick(G, player, (uint8_t *)main->base)); dm_ipf_frame(1);   // 刷怪积分牌（dm_kills.c）：在首领连战之后，连战本关的首领它已记好 id | Kill board (dm_kills.c): runs after boss rush, which has already recorded the id of the boss of the current boss rush stage
+    if (main && player) DM_PROF(1, "s.kills", dm_kills_tick(G, player, (uint8_t *)main->base)); dm_ipf_frame(1);
+    if (main) DM_PROF(1, "s.dmg", dmg_poll_tick(G, player, (uint8_t *)main->base));   // 怪物伤害飘字：按血量变化取伤害 | damage numbers from the life drop   // 刷怪积分牌（dm_kills.c）：在首领连战之后，连战本关的首领它已记好 id | Kill board (dm_kills.c): runs after boss rush, which has already recorded the id of the boss of the current boss rush stage
     cube_diag_tick(G, player);   // 合成读数 | Transmute readout
     cam_threats_tick(G, player);
     if (main && player) seek_tp_step(G, player, main);
