@@ -1101,7 +1101,7 @@ static int rc_hit(uint64_t w, uint64_t xy, int dep, const char **btn) {
 // was handled and the caller must not send the click on to the game (it would move runes underneath).
 static int rc_take_tap(uint64_t root, int x, int y) {
     int dm_rc_open(void); void dm_pouch_rc_tap(const char *); void dm_rc_close(void);
-    if (!dm_rc_open() || !root) return 0;
+    if (!dm_rc_open() || !root) return 0;
     { static int lg; if (lg++ < 30) LOG("符文合成：弹框吃掉这次点击 (%d,%d)", x, y); }
     uint64_t xy = (uint64_t)(uint32_t)x | ((uint64_t)(uint32_t)y << 32);
     uint64_t panel = ui_find(root, "TouchRcPanel", 0); const char *bn = NULL;

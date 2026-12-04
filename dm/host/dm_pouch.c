@@ -367,7 +367,7 @@ void dm_pouch_c2s(uint64_t *regs) {   // regs：x0 游戏、x1 玩家、x2 包�
 // ---- Main thread -> server tick: item ids to stow (single-writer single-reader ring), stash open, whether next to the stash
 static _Atomic uint32_t g_absq[64]; static _Atomic unsigned g_absw, g_absr;
 static _Atomic int g_stash_open, g_near_pub;
-static void absorb_push(uint32_t id) { unsigned w = atomic_load(&g_absw); if (w - atomic_load(&g_absr) >= 64) return; atomic_store(&g_absq[w % 64], id); atomic_store(&g_absw, w + 1); }
+static void absorb_push(uint32_t id) { unsigned w = atomic_load(&g_absw); if (w - atomic_load(&g_absr) >= 64) return; atomic_store(&g_absq[w % 64], id); atomic_store(&g_absw, w + 1); }
 void dm_pouch_absorb(uint32_t id) {   // 别的模块把物品交给自动收（符文合成产物回珍宝匣） | let another module hand an item to auto-stow (rune-craft products back into the trove)
     absorb_push(id); }
 
@@ -664,7 +664,7 @@ void dm_pouch_step(uint8_t *b) {   // 游戏主线程每帧（dm_world.c） | ev
     // 面板被关掉时把弹框标记清掉：交互层按 g_rc 吃掉所有点击，标记留着会让整个界面点不动
     // Clear the popup flag when the panel goes away: the interaction layer swallows every tap while g_rc is set,
     // and a stale flag would leave the whole UI unclickable.
-    { int dm_ui_panel_shown(const char *); static int chk;   // 用面板树判断储藏箱还在不在（原先读 b+0x2d5ff60 这个字节，在珍宝匣页上是 0，弹框一开就被清掉、闸门全失效） | ask the panel tree whether the stash is still up (the old byte read b+0x2d5ff60 is 0 on the trove page, so the flag got cleared the moment the popup opened and the gate never worked)
+    { int dm_ui_panel_shown(const char *); static int chk;   // 用面板树判断储藏箱还在不在（原先读 b+0x2d5ff60 这个字节，在珍宝匣页上是 0，弹框一开就被清掉、闸门全失效） | ask the panel tree whether the stash is still up (the old byte read b+0x2d5ff60 is 0 on the trove page, so the flag got cleared the moment the popup opened and the gate never worked)
       if (g_rc && !dm_ui_panel_shown("BankExpansionLayout")) { g_rc = 0; if (chk++ < 20) LOG("符文合成：储藏箱关了 → 清弹框标记"); } }   // 储藏箱开着：服务端拍把囊里的放进高级仓库 | Stash open: the server tick moves what is in the pouch into the advanced stash
     ui_pump();
     uint64_t pl = cli_player(); if (!pl) { memset(g_pk, 0, sizeof g_pk); memset(g_gnd, 0, sizeof g_gnd); g_ist = -1; return; }
@@ -681,7 +681,7 @@ void dm_pouch_srv_tick(uint8_t *b, uint64_t G, uint64_t player) {
     static uint64_t lp; if (!player) { lp = 0; pthread_mutex_lock(&g_umu); g_uload = 0; pthread_mutex_unlock(&g_umu); return; }
     B = b; uint32_t tq = *(uint32_t *)(G + 0x170);
     if (player != lp) { lp = player; uint64_t pd = *(uint64_t *)(player + 0x10); pthread_mutex_lock(&g_umu); strlcpy(g_uchar, pd ? (const char *)pd : "", sizeof g_uchar); pouch_load(); g_uload = 1; pthread_mutex_unlock(&g_umu); }   // 进局（换了玩家单位）读一次 | Read once on entering a run (the player unit changed)
-
+
     int near = ((int (*)(uint64_t, uint64_t, int, int))(b + 0x650d10))(G, player, 0x10b, 0x32) & 1; atomic_store(&g_near_pub, near);
     if (!near && g_nfail) { g_nfail = 0; LOG("百宝囊：离开储藏箱 → 清除「存不进」名单，下次开箱重新试"); }   // 原版「移到仓库」用的同一个判断：50 以内有储藏箱物件 267 | The same check the original game's "move to stash" uses: a stash object 267 within 50
     uint32_t unit = adv_stash_unit(player); int go63 = near && unit;
