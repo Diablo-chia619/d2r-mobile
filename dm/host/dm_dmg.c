@@ -31,7 +31,7 @@ void dm_dmg_push_xy(uint32_t id, float nx, float ny, uint32_t dmg_fixed, int tie
     // Without this every tick pushes one entry (25 per second) and they follow the monster into a long trail on screen.
     for (int i = 0; i < DM_DMG_SLOTS; i++) {
         dm_dmg_ev *e = &g_ev[i];
-        if (e->dmg && e->id == id && t - e->born_ms >= 0 && t - e->born_ms < DM_DMG_MERGE_MS) {
+        if (e->dmg && e->id == id && t - e->born_ms >= 0 && t - e->born_ms < DM_DMG_MERGE_MS && t - e->first_ms < DM_DMG_MERGE_MAX_MS) {
             e->dmg_fixed += dmg_fixed;
             e->dmg = (e->dmg_fixed + 128) / 256;
             e->sx = nx; e->sy = ny; e->born_ms = t; e->tier = tier < 0 ? 0 : tier;
@@ -41,7 +41,7 @@ void dm_dmg_push_xy(uint32_t id, float nx, float ny, uint32_t dmg_fixed, int tie
     }
     dm_dmg_ev *e = &g_ev[g_slot];
     g_slot = (g_slot + 1) % DM_DMG_SLOTS;
-    e->sx = nx; e->sy = ny; e->id = id; e->dmg_fixed = dmg_fixed; e->dmg = (dmg_fixed + 128) / 256; e->born_ms = t; e->tier = tier < 0 ? 0 : tier;
+    e->sx = nx; e->sy = ny; e->id = id; e->dmg_fixed = dmg_fixed; e->dmg = (dmg_fixed + 128) / 256; e->born_ms = t; e->first_ms = t; e->tier = tier < 0 ? 0 : tier;
     pthread_mutex_unlock(&g_mu);
 }
 

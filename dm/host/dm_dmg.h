@@ -17,13 +17,15 @@ typedef struct {
     uint32_t id;         // 受击单位 id：同一目标连续掉血合并进同一个数字 | hit unit id: consecutive life drops on one target merge into one number
     uint32_t dmg;        // 伤害点数（已从 1/256 定点换算） | damage in points (converted from the 1/256 fixed point)
     uint32_t dmg_fixed;  // 伤害的 1/256 定点值（合并时累加它，免得每拍各自舍入堆出偏差） | the 1/256 fixed point damage (accumulated on merge so per-tick rounding does not pile up)
-    int64_t born_ms;     // 产生时刻（CLOCK_MONOTONIC 毫秒） | when it happened (CLOCK_MONOTONIC ms)
+    int64_t born_ms;     // 最后一次掉血的时刻（合并时刷新；前端算 age 用） | time of the latest life drop (refreshed on merge; the front end derives age from it)
+    int64_t first_ms;    // 这一条第一次产生的时刻（合并总时长上限用） | when this entry was first created (for the total-merge-span cap)
     int tier;            // 0 普通 / 1 精英 / 2 Boss（dm_threat_tier） | 0 normal / 1 elite / 2 boss
 } dm_dmg_ev;
 
 #define DM_DMG_SLOTS 64
-#define DM_DMG_LIFE_MS 1500     // 超过这么久的事件前端不再理会 | events older than this are ignored by the front end
+#define DM_DMG_LIFE_MS 800      // 超过这么久的事件前端不再理会；1.5 秒太长——怪死后字还挂着，人一走就和尸体脱开，看着像「字跟着人跑」（用户实测反馈） | events older than this are ignored by the front end; 1.5 s was too long: after a kill the number kept hanging while the player walked away, which read as the text following the player
 #define DM_DMG_MERGE_MS 400     // 同一目标这么久以内的再次掉血累加进同一条；不合并时持续掉血每拍一个数字，跟着怪在屏幕上拉出一条轨迹 | another life drop on the same target within this window adds to the same number (without it a draining monster makes one number per tick and they smear into a trail across the screen)
+#define DM_DMG_MERGE_MAX_MS 1200  // 合并总时长的上限：一直掉血的怪最多攒这么久，之后另起一条，免得同一个数字永远挂在屏幕上 | cap on the total merge span: a monster that keeps draining accumulates at most this long, then a fresh number starts, so one entry never hangs on screen forever
 
 void dm_dmg_push_xy(uint32_t id, float nx, float ny, uint32_t dmg_fixed, int tier);   // 游戏线程：记一个已投影的伤害数字 | game thread: record one projected number
 int dm_dmg_take(dm_dmg_ev *out, int max);                               // 前端线程：取当前存活的全部事件 | front end: copy the live events

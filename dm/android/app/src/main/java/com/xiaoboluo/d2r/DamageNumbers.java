@@ -15,7 +15,7 @@ import android.view.View;
 // the host already converted it to integer points. The font grows with the damage (the damage event carries no critical
 // flag, so damage size stands in for "this hit was heavy").
 final class DamageNumbers extends View implements Choreographer.FrameCallback {
-    private static final int LIFE_MS = 1500;
+    private static final int LIFE_MS = 800;   // 1.5 秒太长：怪死后字还挂着，人一走就和尸体脱开，看着像「字跟着人跑」 | 1.5 s was too long: after a kill the number hung on while the player walked away
     private final float[] data = new float[32 * 4];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FAKE_BOLD_TEXT_FLAG);
     private int count;
@@ -45,9 +45,9 @@ final class DamageNumbers extends View implements Choreographer.FrameCallback {
             float dmg = data[i * 4 + 2], age = data[i * 4 + 3];
             if (age >= LIFE_MS || dmg <= 0) continue;
             float t = age / 1000f;
-            // 1 秒上飘约屏高 9%，最后 0.6 秒淡出 | rises ~9% of the screen height per second, fades over the last 0.6 s
-            float x = sx * w, y = sy * h - t * h * 0.09f;
-            int a = (int) (255 * Math.min(1f, (LIFE_MS - age) / 600f));
+            // 800 毫秒内上飘约屏高 5%，最后 0.3 秒淡出 | rises ~5% of the screen height over 800 ms, fades over the last 0.3 s
+            float x = sx * w, y = sy * h - t * h * 0.065f;
+            int a = (int) (255 * Math.min(1f, (LIFE_MS - age) / 300f));
             float size = h * 0.024f * (1f + Math.min(1f, dmg / 800f) * 0.8f);
             paint.setTextSize(size);
             // 档位没有单独传，这里按伤害大小分色：>=800 金、>=300 亮白、其余白
