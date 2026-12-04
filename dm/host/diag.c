@@ -680,7 +680,7 @@ static uint64_t find_client_unit(uint8_t *mb, uint32_t type, uint32_t id) {
 
 // 佣兵类号（同 cam_threats_tick / DM_TEST_MERC_HP 那份名单）：佣兵掉血不飘字。
 // Mercenary class ids (the same list as cam_threats_tick / DM_TEST_MERC_HP): their life drops produce no numbers.
-static int is_merc_cls(uint32_t cls) { return cls == 271 || cls == 338 || cls == 359 || cls == 560 || cls == 561; }
+static int is_merc_cls(uint32_t cls) { return cls == 271 || cls == 338 || cls == 359 || cls == 560 || cls == 561 || cls == 742; }   // 742 = 术士君临资料片的佣兵（真机实测；旧名单只有前五个） | 742 = mercenary of the Reign of the Warlock expansion (measured on device; the old list had only the first five)
 
 static int64_t dmg_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 
@@ -747,13 +747,25 @@ static void dmg_poll_tick(uint64_t G, uint64_t player, uint8_t *mb) {
                 if (found >= 0) {
                     if (last[found].hp > hp) {
                         uint32_t dmg = (uint32_t)(last[found].hp - hp);
-                        uint64_t cu = find_client_unit(mb, 1, id);
-                        float out[2] = {0, 0};
-                        if (cu && proj(scene, cu, out, 1)) {
-                            out[1] += dm_ui_proj_dy();
-                            dm_dmg_push_xy(id, out[0] / W, out[1] / H, dmg, dm_threat_tier(u));
-                            if (debug && dbg < 60) { dbg++; LOG("[poll#%d] id=%u 类号=%u mode=%u 掉血=%u 点=%.1f 屏=%.0f,%.0f", dbg, id, cls, mode, dmg, dmg / 256.0, out[0], out[1]); }
-                        } else if (debug && dbg < 60) { dbg++; LOG("[poll#%d] id=%u 类号=%u 掉血=%u 但不可投影（客户端单位=0x%llx）", dbg, id, cls, dmg, (unsigned long long)cu); }
+                        // 只给真怪物飘字，且不足 1 点的不飘：
+                        //   不到 1 点是小数伤害（元素 / 毒的零头），真打一下不会这么小；佣兵和召唤物被蹭到的正是这种零头，
+                        //   而佣兵跟着玩家走，飘在它们头上的字看起来就是「字跟着人跑」（真机实测：类号 742 的佣兵掉 0.9 点）。
+                        //   dm_threat_tier 对读不到怪物数据的单位返回 -1，一并排除。
+                        // Only real monsters, and never under one point: below one point is fractional damage (elemental / poison
+                        // remainders), which a real hit never lands for; it is exactly what mercenaries and minions are grazed
+                        // for, and since mercenaries follow the player those numbers look like "the text follows the player"
+                        // (measured on device: a class-742 mercenary losing 0.9 points). dm_threat_tier returns -1 for units whose
+                        // monster data cannot be read, which is excluded as well.
+                        int tier = dm_threat_tier(u);
+                        if (dmg >= 256 && tier >= 0) {
+                            uint64_t cu = find_client_unit(mb, 1, id);
+                            float out[2] = {0, 0};
+                            if (cu && proj(scene, cu, out, 1)) {
+                                out[1] += dm_ui_proj_dy();
+                                dm_dmg_push_xy(id, out[0] / W, out[1] / H, dmg, tier);
+                                if (debug && dbg < 200) { dbg++; LOG("[poll#%d] id=%u 类号=%u mode=%u 掉血=%u 点=%.1f 档=%d 屏=%.0f,%.0f", dbg, id, cls, mode, dmg, dmg / 256.0, tier, out[0], out[1]); }
+                            } else if (debug && dbg < 200) { dbg++; LOG("[poll#%d] id=%u 类号=%u 掉血=%u 档=%d 但不可投影（客户端单位=0x%llx）", dbg, id, cls, dmg, tier, (unsigned long long)cu); }
+                        } else if (debug && dbg < 200) { dbg++; LOG("[poll#%d] 跳过 id=%u 类号=%u 掉血=%u 档=%d（不足 1 点或不是怪）", dbg, id, cls, dmg, tier); }
                     }
                     last[found].hp = hp; last[found].seen = tick_no;
                 } else if (nlast < DMG_SLOTS) {
