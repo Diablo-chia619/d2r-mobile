@@ -751,7 +751,7 @@ static void dmg_poll_tick(uint64_t G, uint64_t player, uint8_t *mb) {
                         float out[2] = {0, 0};
                         if (cu && proj(scene, cu, out, 1)) {
                             out[1] += dm_ui_proj_dy();
-                            dm_dmg_push_xy(out[0] / W, out[1] / H, dmg, dm_threat_tier(u));
+                            dm_dmg_push_xy(id, out[0] / W, out[1] / H, dmg, dm_threat_tier(u));
                             if (debug && dbg < 60) { dbg++; LOG("[poll#%d] id=%u 类号=%u mode=%u 掉血=%u 点=%.1f 屏=%.0f,%.0f", dbg, id, cls, mode, dmg, dmg / 256.0, out[0], out[1]); }
                         } else if (debug && dbg < 60) { dbg++; LOG("[poll#%d] id=%u 类号=%u 掉血=%u 但不可投影（客户端单位=0x%llx）", dbg, id, cls, dmg, (unsigned long long)cu); }
                     }

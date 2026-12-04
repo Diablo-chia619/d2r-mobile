@@ -13,16 +13,19 @@
 #include <stdint.h>
 
 typedef struct {
-    float sx, sy;        // 归一化屏幕坐标（0..1，y 向下） | normalized screen position (0..1, y down)
+    float sx, sy;        // 归一化屏幕坐标（最后一次掉血的位置，0..1，y 向下） | normalized screen position (position of the latest life drop, 0..1, y down)
+    uint32_t id;         // 受击单位 id：同一目标连续掉血合并进同一个数字 | hit unit id: consecutive life drops on one target merge into one number
     uint32_t dmg;        // 伤害点数（已从 1/256 定点换算） | damage in points (converted from the 1/256 fixed point)
+    uint32_t dmg_fixed;  // 伤害的 1/256 定点值（合并时累加它，免得每拍各自舍入堆出偏差） | the 1/256 fixed point damage (accumulated on merge so per-tick rounding does not pile up)
     int64_t born_ms;     // 产生时刻（CLOCK_MONOTONIC 毫秒） | when it happened (CLOCK_MONOTONIC ms)
     int tier;            // 0 普通 / 1 精英 / 2 Boss（dm_threat_tier） | 0 normal / 1 elite / 2 boss
 } dm_dmg_ev;
 
 #define DM_DMG_SLOTS 64
 #define DM_DMG_LIFE_MS 1500     // 超过这么久的事件前端不再理会 | events older than this are ignored by the front end
+#define DM_DMG_MERGE_MS 400     // 同一目标这么久以内的再次掉血累加进同一条；不合并时持续掉血每拍一个数字，跟着怪在屏幕上拉出一条轨迹 | another life drop on the same target within this window adds to the same number (without it a draining monster makes one number per tick and they smear into a trail across the screen)
 
-void dm_dmg_push_xy(float nx, float ny, uint32_t dmg_fixed, int tier);   // 游戏线程：记一个已投影的伤害数字 | game thread: record one projected number
+void dm_dmg_push_xy(uint32_t id, float nx, float ny, uint32_t dmg_fixed, int tier);   // 游戏线程：记一个已投影的伤害数字 | game thread: record one projected number
 int dm_dmg_take(dm_dmg_ev *out, int max);                               // 前端线程：取当前存活的全部事件 | front end: copy the live events
 int64_t dm_dmg_now_ms(void);                                            // 单调毫秒（前端算 age 用） | monotonic ms (for the front end's age)
 #endif

@@ -19,13 +19,29 @@ int64_t dm_dmg_now_ms(void) {
 // dmg_fixed 是伤害的 1/256 定点值；tier 0 普通 / 1 精英 / 2 Boss。
 // Called on the game thread (dmg_poll_tick in diag.c, the server tick): diag.c has already projected the position with the
 // game's own "unit -> screen", so this only converts the fixed point and enqueues. dmg_fixed is the 1/256 fixed point damage.
-void dm_dmg_push_xy(float nx, float ny, uint32_t dmg_fixed, int tier) {
+void dm_dmg_push_xy(uint32_t id, float nx, float ny, uint32_t dmg_fixed, int tier) {
     if (!dmg_fixed) return;
     if (!(nx > -0.2f && nx < 1.2f && ny > -0.2f && ny < 1.2f)) return;   // 画面外不记 | off-picture, skip
+    int64_t t = dm_dmg_now_ms();
     pthread_mutex_lock(&g_mu);
+    // 同一只怪 MERGE_MS 内又掉血：伤害累加、跟到它现在的位置、计时重置——持续掉血（毒 / 燃烧 / 被佣兵连续打）只留一个数字在怪身上。
+    // 不合并时每一拍都推一条（25 次/秒），它们跟着怪移动，在屏幕上连成一条长轨迹（用户实测反馈）。
+    // Another life drop on the same monster within MERGE_MS: accumulate the damage, follow it to its current position and
+    // restart the clock -- a draining monster (poison / burn / being hit by mercenaries) keeps one number on itself.
+    // Without this every tick pushes one entry (25 per second) and they follow the monster into a long trail on screen.
+    for (int i = 0; i < DM_DMG_SLOTS; i++) {
+        dm_dmg_ev *e = &g_ev[i];
+        if (e->dmg && e->id == id && t - e->born_ms >= 0 && t - e->born_ms < DM_DMG_MERGE_MS) {
+            e->dmg_fixed += dmg_fixed;
+            e->dmg = (e->dmg_fixed + 128) / 256;
+            e->sx = nx; e->sy = ny; e->born_ms = t; e->tier = tier < 0 ? 0 : tier;
+            pthread_mutex_unlock(&g_mu);
+            return;
+        }
+    }
     dm_dmg_ev *e = &g_ev[g_slot];
     g_slot = (g_slot + 1) % DM_DMG_SLOTS;
-    e->sx = nx; e->sy = ny; e->dmg = (dmg_fixed + 128) / 256; e->born_ms = dm_dmg_now_ms(); e->tier = tier < 0 ? 0 : tier;
+    e->sx = nx; e->sy = ny; e->id = id; e->dmg_fixed = dmg_fixed; e->dmg = (dmg_fixed + 128) / 256; e->born_ms = t; e->tier = tier < 0 ? 0 : tier;
     pthread_mutex_unlock(&g_mu);
 }
 
