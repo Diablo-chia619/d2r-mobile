@@ -45,6 +45,29 @@ void dm_dmg_push_xy(uint32_t id, float nx, float ny, uint32_t dmg_fixed, int tie
     pthread_mutex_unlock(&g_mu);
 }
 
+// 游戏线程每拍调：给每条未过期的事件重新投影（见 dm_dmg.h）。先在锁外算、再在锁内写回，
+// 免得持锁去调游戏函数把前端线程（Choreographer 每帧调 dm_dmg_take）卡住。
+// Called on the game thread every tick: reproject every unexpired entry (see dm_dmg.h). Computed outside the lock and
+// written back under it, so the front end thread (Choreographer calls dm_dmg_take every frame) is never blocked while a
+// game function runs.
+void dm_dmg_reproject(int (*project)(uint32_t id, float *nx, float *ny)) {
+    if (!project) return;
+    int64_t t = dm_dmg_now_ms();
+    enum { MAXP = DM_DMG_SLOTS };
+    uint32_t ids[MAXP]; int idx[MAXP]; float pos[MAXP][2]; int n = 0;
+    pthread_mutex_lock(&g_mu);
+    for (int i = 0; i < DM_DMG_SLOTS && n < MAXP; i++) {
+        dm_dmg_ev *e = &g_ev[i];
+        if (!e->dmg || t - e->born_ms >= DM_DMG_LIFE_MS) continue;
+        ids[n] = e->id; idx[n] = i; n++;
+    }
+    pthread_mutex_unlock(&g_mu);
+    for (int i = 0; i < n; i++) { pos[i][0] = 0; pos[i][1] = 0; project(ids[i], &pos[i][0], &pos[i][1]); }
+    pthread_mutex_lock(&g_mu);
+    for (int i = 0; i < n; i++) if (pos[i][0] != 0 || pos[i][1] != 0) { g_ev[idx[i]].sx = pos[i][0]; g_ev[idx[i]].sy = pos[i][1]; }
+    pthread_mutex_unlock(&g_mu);
+}
+
 // 前端线程调：拷出未过期的事件，返回条数。按时间先后排列。
 // Called on the front end thread: copy the events that have not expired, return the count, oldest first.
 int dm_dmg_take(dm_dmg_ev *out, int max) {

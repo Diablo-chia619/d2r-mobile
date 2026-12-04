@@ -682,6 +682,27 @@ static uint64_t find_client_unit(uint8_t *mb, uint32_t type, uint32_t id) {
 // Mercenary class ids (the same list as cam_threats_tick / DM_TEST_MERC_HP): their life drops produce no numbers.
 static int is_merc_cls(uint32_t cls) { return cls == 271 || cls == 338 || cls == 359 || cls == 560 || cls == 561 || cls == 742; }   // 742 = 术士君临资料片的佣兵（真机实测；旧名单只有前五个） | 742 = mercenary of the Reign of the Warlock expansion (measured on device; the old list had only the first five)
 
+// 每拍重投影用的上下文（都在游戏线程上写、游戏线程上读）
+// Context for the per-tick reprojection (written and read on the game thread only)
+int dm_ui_proj_dy(void);   // dm_uiscreen.c
+static uint8_t *g_dmg_mb; static uint64_t g_dmg_scene; static int g_dmg_W, g_dmg_H;
+// 按 id 找客户端单位再走游戏自己的「单位 → 屏幕」：怪物死了尸体还在时字跟着尸体，尸体没了就停在最后位置。
+// Look the client unit up by id and go through the game's own "unit -> screen": while a corpse is still there the number
+// follows it, and once it is gone the number stays where it last was.
+static int dmg_project_cb(uint32_t id, float *nx, float *ny) {
+    if (!g_dmg_mb || !g_dmg_scene || g_dmg_W <= 0 || g_dmg_H <= 0) return 0;
+    uint64_t cu = find_client_unit(g_dmg_mb, 1, id);
+    if (!cu) return 0;
+    int (*proj)(uint64_t, uint64_t, float *, int) = (int (*)(uint64_t, uint64_t, float *, int))(g_dmg_mb + DA(0x90d110));
+    float out[2] = {0, 0};
+    if (!proj(g_dmg_scene, cu, out, 1)) return 0;
+    out[1] += dm_ui_proj_dy();
+    float n = out[0] / (float)g_dmg_W, m = out[1] / (float)g_dmg_H;
+    if (!(n > -0.5f && n < 1.5f && m > -0.5f && m < 1.5f)) return 0;   // 走出画面就不追了，停在原处自然消失 | off picture: stop chasing, let it fade where it is
+    *nx = n; *ny = m;
+    return 1;
+}
+
 static int64_t dmg_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 
 // 每拍：遍历服务端怪物表（类型 1 = G + 0x2230 + 0x400），记住每只活怪的生命；两次之间掉了多少就是这一拍的伤害。
@@ -712,6 +733,7 @@ static void dmg_poll_tick(uint64_t G, uint64_t player, uint8_t *mb) {
     int now = (int)(dmg_now_ms() & 0x3fffffff);
     if (lv != lv_seen) { lv_seen = lv; lv_at = now; }
     if (now - lv_at < 2000 && now >= lv_at) return;   // 换图后 2 秒静默 | 2 s of silence after a level change
+    g_dmg_mb = mb; g_dmg_scene = scene; g_dmg_W = W; g_dmg_H = H;   // 重投影回调的上下文 | context for the reprojection callback
     int probe = getenv("DM_DEBUG_DMG") != NULL;
     int debug = getenv("DM_DEBUG_FLOAT") != NULL;
     static int dbg;
@@ -777,6 +799,7 @@ static void dmg_poll_tick(uint64_t G, uint64_t player, uint8_t *mb) {
             if (!tk_rd(u + 0x158, &u, 8)) break;
         }
     }
+    dm_dmg_reproject(dmg_project_cb);   // 镜头这一拍可能动了：把还没飘完的字重算到它在世界里的位置 | the camera may have moved: put every number still on screen back where it belongs in the world
     for (int i = nlast - 1; i >= 0; i--) if (last[i].seen != tick_no) last[i] = last[--nlast];   // 离开视野的踢出（否则表满了新怪进不来） | drop entries not seen this tick
 }
 

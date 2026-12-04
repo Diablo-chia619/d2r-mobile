@@ -29,5 +29,13 @@ typedef struct {
 
 void dm_dmg_push_xy(uint32_t id, float nx, float ny, uint32_t dmg_fixed, int tier);   // 游戏线程：记一个已投影的伤害数字 | game thread: record one projected number
 int dm_dmg_take(dm_dmg_ev *out, int max);                               // 前端线程：取当前存活的全部事件 | front end: copy the live events
+// 游戏线程每拍调：对每条还没过期的事件按 id 重新投影一次——镜头随玩家移动，字要留在怪物所在的世界位置，
+// 而不是黏在屏幕上的一个点（用户实测：打死怪一转身，字跟着画面一起平移）。
+// project 返回 0 = 这次算不出来（单位没了 / 出画面），保留上一次的坐标。
+// Called on the game thread every tick: reproject every unexpired entry by its id -- the camera moves with the player and
+// the number must stay where the monster is in the world, not stick to one spot on the screen (measured: after a kill,
+// turning around made the number slide along with the picture). project returns 0 when it cannot tell (unit gone / off
+// picture) and the previous position is kept.
+void dm_dmg_reproject(int (*project)(uint32_t id, float *nx, float *ny));
 int64_t dm_dmg_now_ms(void);                                            // 单调毫秒（前端算 age 用） | monotonic ms (for the front end's age)
 #endif
