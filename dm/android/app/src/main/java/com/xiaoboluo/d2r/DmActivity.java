@@ -75,8 +75,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     // 画面外的怪（CamThreats）：每条 5 个数，返回条数
     // Monsters off the picture (CamThreats): 5 numbers each, returns the count
     static native int nativeCamThreats(float[] out);
-    // 怪物伤害飘字（DamageNumbers）：每条 4 个数（屏幕 x、y、伤害点数、已存在毫秒），返回条数
-    // Monster damage numbers (DamageNumbers): 4 numbers each (screen x, y, damage points, age in ms), returns the count
+    // 怪物伤害飘字（DamageNumbers）：每条 5 个数（屏幕 x、y、伤害点数、已存在毫秒、受击单位 id），返回条数
+    // Monster damage numbers (DamageNumbers): 5 numbers each (screen x, y, damage points, age in ms, hit unit id), returns the count
     static native int nativeDamageEvents(float[] out);
     // 小地图上的朝向箭头（CamThreats）：4 个数，返回 1 = 该画
     // Heading arrow on the minimap (CamThreats): 4 numbers, returns 1 = draw it

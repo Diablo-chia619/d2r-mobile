@@ -414,25 +414,28 @@ JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeChestMarks(JNIEnv
     (void)cls; jsize len = (*env)->GetArrayLength(env, out);
     float buf[DM_CHEST_MAX * 2]; int max = len / 2 < DM_CHEST_MAX ? len / 2 : DM_CHEST_MAX;   // 上限三处一致：这里 / dm_world.c / CamThreats.java | same cap in all three places
     int n = dm_chest_marks(buf, max); if (n > 0) (*env)->SetFloatArrayRegion(env, out, 0, n * 2, buf); return n; }
-// 怪物伤害飘字（dm_dmg.c）：每条 4 个数（屏幕 x、y 归一化、伤害点数、已存在毫秒），返回条数；DamageNumbers 每帧取一次
-// Monster damage numbers (dm_dmg.c): 4 numbers per event (normalized screen x, y, damage points, age in ms), returns
-// the count; DamageNumbers takes them once per frame
+// 怪物伤害飘字（dm_dmg.c）：每条 5 个数（屏幕 x、y 归一化、伤害点数、已存在毫秒、受击单位 id），返回条数；DamageNumbers 每帧取一次。
+// id 给前端做「同一只怪的位置插值用」：后端 25 次/秒重投影，画面 60fps，不插值会一跳一跳。
+// Monster damage numbers (dm_dmg.c): 5 numbers per event (normalized screen x, y, damage points, age in ms, hit unit id),
+// returns the count; DamageNumbers takes them once per frame. The id lets the front end interpolate the position: the host
+// reprojects 25 times a second while the picture runs at 60 fps, and without interpolation the number jumps.
 JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeDamageEvents(JNIEnv *env, jclass cls, jfloatArray out) {
     (void)cls;
     jsize len = (*env)->GetArrayLength(env, out);
     dm_dmg_ev ev[32];
-    int max = len / 4 < 32 ? (int)len / 4 : 32;
+    int max = len / 5 < 32 ? (int)len / 5 : 32;
     int n = dm_dmg_take(ev, max);
     if (n <= 0) return 0;
     int64_t t = dm_dmg_now_ms();
-    float buf[32 * 4];
+    float buf[32 * 5];
     for (int i = 0; i < n; i++) {
-        buf[i * 4 + 0] = ev[i].sx;
-        buf[i * 4 + 1] = ev[i].sy;
-        buf[i * 4 + 2] = (float)ev[i].dmg;
-        buf[i * 4 + 3] = (float)(t - ev[i].born_ms);
+        buf[i * 5 + 0] = ev[i].sx;
+        buf[i * 5 + 1] = ev[i].sy;
+        buf[i * 5 + 2] = (float)ev[i].dmg;
+        buf[i * 5 + 3] = (float)(t - ev[i].born_ms);
+        buf[i * 5 + 4] = (float)ev[i].id;
     }
-    (*env)->SetFloatArrayRegion(env, out, 0, n * 4, buf);
+    (*env)->SetFloatArrayRegion(env, out, 0, n * 5, buf);
     return n;
 }
 JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeCamHeading(JNIEnv *env, jclass cls, jfloatArray out) {
