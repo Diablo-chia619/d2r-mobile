@@ -22,6 +22,7 @@
 // Multiple Shot and Guided Arrow burn ammo, Magic Arrow and Valkyrie do not).
 // The list holds only the skills that do consume it; an unknown skill id shows nothing (better no number than a wrong one).
 #include "hle.h"
+#include "dm_port.h"
 #include "dm_ammo.h"
 #include "dm_actions.h"
 
@@ -38,9 +39,9 @@ int dm_custom_get(const char *key);
 // a single bad value used to crash the game (two crashes on 2026-11-13 came from passing garbage pointers on).
 static int ok_unit(uint64_t u) { return u > 0x100000 && (u & 7) == 0; }
 
-static uint32_t ammo_code(uint8_t *b, uint64_t it) { return ((uint32_t (*)(uint64_t))(b + 0x570260))(it); }   // 物品码 | item code
-static int ammo_stat(uint8_t *b, uint64_t it, int id) { return ((int (*)(uint64_t, int, int))(b + 0x5b9290))(it, id, 0); }   // 属性（stat 70 = quantity） | stat (70 = quantity)
-static int ammo_is(uint8_t *b, uint64_t it, int type) { return ((int (*)(uint64_t, int))(b + 0x574bc0))(it, type); }   // 是某类型（含父类型） | is of a type (parent types included)
+static uint32_t ammo_code(uint8_t *b, uint64_t it) { return ((uint32_t (*)(uint64_t))(b + DA(0x570260)))(it); }   // 物品码 | item code
+static int ammo_stat(uint8_t *b, uint64_t it, int id) { return ((int (*)(uint64_t, int, int))(b + DA(0x5b9290)))(it, id, 0); }   // 属性（stat 70 = quantity） | stat (70 = quantity)
+static int ammo_is(uint8_t *b, uint64_t it, int type) { return ((int (*)(uint64_t, int))(b + DA(0x574bc0)))(it, type); }   // 是某类型（含父类型） | is of a type (parent types included)
 
 // 技能号取自 kolbot 的 skills.txt（d2bs/kolbot/sdk/skills.txt），并用真机实测的四个锚点核对过：
 // 6 = 魔法箭、12 = 多重箭、22 = 引导箭、32 = 女武神 全部吻合，说明 D2R 3.x 没有改动这套 id。

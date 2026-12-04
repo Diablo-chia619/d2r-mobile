@@ -34,6 +34,7 @@
 #include <string.h>
 
 #include "dm.h"
+#include "dm_port.h"
 #include "dm_cursor.h"
 #include "dm_i18n.h"
 #include "dm_runeup.h"
@@ -44,23 +45,23 @@
 enum { PG_INV = 0, PG_CUBE = 3, PG_STASH = 4 };
 
 static uint8_t *rb(void) { static uint8_t *b; if (!b) for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) b = (uint8_t *)g_mod[i].base; return b; }
-static uint64_t player(uint8_t *b) { return ((uint64_t (*)(uint32_t))(b + 0x45f9d0))(*(uint32_t *)(b + 0x2d20e4c)); }
-static uint64_t unit_any(uint8_t *b, uint32_t id, int type) { return ((uint64_t (*)(uint64_t, uint32_t, uint32_t, uint32_t))(b + 0x45f5f0))((uint64_t)(uintptr_t)(b + 0x2d603a0 + type * 0x400), id & 0x7f, id, 4); }
+static uint64_t player(uint8_t *b) { return ((uint64_t (*)(uint32_t))(b + DA(0x45f9d0)))(*(uint32_t *)(b + DA(0x2d20e4c))); }
+static uint64_t unit_any(uint8_t *b, uint32_t id, int type) { return ((uint64_t (*)(uint64_t, uint32_t, uint32_t, uint32_t))(b + DA(0x45f5f0)))((uint64_t)(uintptr_t)(b + DA(0x2d603a0) + type * 0x400), id & 0x7f, id, 4); }
 static uint32_t shared_unit_id(uint8_t *b) {   // 共享仓库当前页的单位 id（同 dm_runeword.c） | unit id of the shared stash's current page (same as dm_runeword.c)
-    uint64_t m = *(uint64_t *)(b + 0x2f05450), bk = m ? *(uint64_t *)(m + 8) : 0, n = m ? *(uint64_t *)m : 0; if (!bk || !n) return 0;
+    uint64_t m = *(uint64_t *)(b + DA(0x2f05450)), bk = m ? *(uint64_t *)(m + 8) : 0, n = m ? *(uint64_t *)m : 0; if (!bk || !n) return 0;
     const uint64_t key = 0x8d4d18a675312bd4ull; uint64_t node = *(uint64_t *)(bk + 8 * ((n - 1) & 0x1f864eb9001295cdull));
     for (int g = 0; node && g < 64; g++, node = *(uint64_t *)node) if (*(uint64_t *)(node + 8) == key) { uint64_t a1 = *(uint64_t *)(node + 0x10), a2 = a1 ? *(uint64_t *)(a1 + 0x10) : 0; return a2 ? *(uint32_t *)a2 : 0; }
     return 0;
 }
-static void owners(uint8_t *b, uint64_t pl, uint64_t us[3]) { us[0] = pl; us[1] = ((uint64_t (*)(uint64_t))(b + 0x652650))(pl); uint32_t sid = shared_unit_id(b); us[2] = sid ? unit_any(b, sid, 0) : 0;
-    if (!us[2]) us[2] = ((uint64_t (*)(uint64_t))(b + 0x652780))(pl); if (us[2] == us[1] || us[2] == pl) us[2] = 0; }
+static void owners(uint8_t *b, uint64_t pl, uint64_t us[3]) { us[0] = pl; us[1] = ((uint64_t (*)(uint64_t))(b + DA(0x652650)))(pl); uint32_t sid = shared_unit_id(b); us[2] = sid ? unit_any(b, sid, 0) : 0;
+    if (!us[2]) us[2] = ((uint64_t (*)(uint64_t))(b + DA(0x652780)))(pl); if (us[2] == us[1] || us[2] == pl) us[2] = 0; }
 static uint64_t first_item(uint64_t u) { uint64_t c = u ? *(uint64_t *)(u + 0x90) : 0; return c && *(uint32_t *)c == 0x01020304 ? *(uint64_t *)(c + 0x10) : 0; }
-static uint64_t tables(uint8_t *b, uint64_t it) { uint8_t v = *(uint8_t *)(it + 0x1bd); return v >= 1 && v <= 3 ? *(uint64_t *)(b + 0x2d64a18 + v * 16) : 0; }
-static void send_pkt(uint8_t *b, const uint8_t *p, int n) { ((void (*)(const uint8_t *, int))(b + 0x2ceab0))(p, n); }
+static uint64_t tables(uint8_t *b, uint64_t it) { uint8_t v = *(uint8_t *)(it + 0x1bd); return v >= 1 && v <= 3 ? *(uint64_t *)(b + DA(0x2d64a18) + v * 16) : 0; }
+static void send_pkt(uint8_t *b, const uint8_t *p, int n) { ((void (*)(const uint8_t *, int))(b + DA(0x2ceab0)))(p, n); }
 static int grid_xy(uint64_t it, int *x, int *y) { uint64_t pp = *(uint64_t *)(it + 0x38); if (!pp) return 0; *x = *(int32_t *)(pp + 0x10); *y = *(int32_t *)(pp + 0x14); return 1; }
-static uint32_t item_code(uint8_t *b, uint64_t it) { return ((uint32_t (*)(uint64_t))(b + 0x570260))(it); }
+static uint32_t item_code(uint8_t *b, uint64_t it) { return ((uint32_t (*)(uint64_t))(b + DA(0x570260)))(it); }
 static uint64_t rune_unit_item(uint8_t *b, uint32_t id) {   // 按 id 取物品指针（和 dm_runeword.c 的 unit_item 同一套原版调用） | look an item up by id (same original-game call as dm_runeword.c's unit_item)
-    return ((uint64_t (*)(uint64_t, uint32_t, uint32_t, uint32_t))(b + 0x45f5f0))((uint64_t)(uintptr_t)(b + 0x2d603a0 + 4 * 0x400), id & 0x7f, id, 4); }
+    return ((uint64_t (*)(uint64_t, uint32_t, uint32_t, uint32_t))(b + DA(0x45f5f0)))((uint64_t)(uintptr_t)(b + DA(0x2d603a0) + 4 * 0x400), id & 0x7f, id, 4); }
 static uint64_t bag_item_of_cls(uint8_t *b, uint64_t pl, int cls) {   // 背包里按类号找一件 | find one item of this class in the bag
     uint64_t inv = pl ? *(uint64_t *)(pl + 0x90) : 0;
     for (uint64_t it = inv && *(uint32_t *)inv == 0x01020304 ? *(uint64_t *)(inv + 0x10) : 0; it; ) {
@@ -152,7 +153,7 @@ static void step_note(int n) {
 void dm_pouch_notice(const char *text);
 static void log_flush(void) { fflush(stderr); }   // 宿主提示通道（dm_pouch.c） | host notice channel (dm_pouch.c)
 static void rune_name(uint8_t *b, uint64_t t, int no, char *out, size_t n);   // 定义在文件末尾，这里先声明 | defined at the end of the file
-static const char *loc_key(uint8_t *b, const char *code) { struct { const char *p; uint64_t k; } q = { code, 3 }; const char *s = ((const char *(*)(void *))(b + 0x7f5630))(&q); return s && *s ? s : code; }
+static const char *loc_key(uint8_t *b, const char *code) { struct { const char *p; uint64_t k; } q = { code, 3 }; const char *s = ((const char *(*)(void *))(b + DA(0x7f5630)))(&q); return s && *s ? s : code; }
 
 // ---------- 配方表（原版 gems 表的符文升级段） ----------
 // 目标号 → {原料号, 原料数, 宝石码}；1 号没有配方（El 只能掉）
@@ -203,7 +204,7 @@ int dm_runeup_rune_no(int cls) {
 typedef struct { int rune[34]; int gem[40]; } inv_t;
 static void scan_inv(uint8_t *b, uint64_t pl, inv_t *v) {   // 只算现在拿得到的：背包 / 魔盒 / 个人储藏箱（箱开着）/ 高级仓库成叠 / 共享仓库 | only what is reachable now
     memset(v, 0, sizeof *v); if (!pl) return;
-    int stash_open = *(uint8_t *)(b + 0x2d5ff60) != 0; uint64_t us[3]; owners(b, pl, us);
+    int stash_open = *(uint8_t *)(b + DA(0x2d5ff60)) != 0; uint64_t us[3]; owners(b, pl, us);
     for (int o = 0; o < 3; o++) for (uint64_t it = first_item(us[o]); it; ) { uint64_t d = *(uint64_t *)(it + 0x10); if (!d) break;
         if (*(uint32_t *)(it + 0xc) == 0) { int pg = PAGE(d), st = *(uint8_t *)(d + 0x9c);
             if (o || pg == PG_INV || pg == PG_CUBE || (pg == PG_STASH && stash_open)) {
@@ -293,7 +294,7 @@ static int cube_of_cls(uint8_t *b, uint64_t pl, int cls) {   // 魔盒里这类�
 // ---------- 挑一颗料（不在魔盒里的） ----------
 // kind: 0 格子（背包 / 个人储藏箱）/ 1 共享仓库 / 2 高级仓库成叠
 static int pick_material(uint8_t *b, uint64_t pl, int cls, int *kind, int *page, int *x, int *y, uint32_t *id) {
-    int stash_open = *(uint8_t *)(b + 0x2d5ff60) != 0; uint64_t us[3]; owners(b, pl, us);
+    int stash_open = *(uint8_t *)(b + DA(0x2d5ff60)) != 0; uint64_t us[3]; owners(b, pl, us);
     for (int rank = 0; rank < 4; rank++) for (int o = 0; o < 3; o++) for (uint64_t it = first_item(us[o]); it; ) { uint64_t d = *(uint64_t *)(it + 0x10); if (!d) break;
         if ((int)*(uint32_t *)(it + 4) == cls && *(uint32_t *)(it + 0xc) == 0) {
             int pg = PAGE(d), st = *(uint8_t *)(d + 0x9c), r = -1;
@@ -331,7 +332,7 @@ void dm_runeup_pump(void) {
     // 合成途中面板一关，后面的 find_cube / 物品指针全成了野指针，直接崩进程。
     // Abort as soon as the panel is gone instead of touching the item list: since 2.3.0 a tap on empty
     // space closes the panel, and carrying on with find_cube / item pointers then reads freed memory.
-    if (!*(uint8_t *)(b + 0x2d5ff60)) { up_fail("面板关了，合成中止"); return; }
+    if (!*(uint8_t *)(b + DA(0x2d5ff60))) { up_fail("面板关了，合成中止"); return; }
     uint64_t pl = player(b); if (!pl) { up_fail("没有玩家"); return; }
     uint64_t cube_it = find_cube(b, pl, &g_up.cube); if (!cube_it) { up_fail("魔盒不在身上"); return; }
     build_cls_cache(b, tables(b, cube_it));
@@ -350,7 +351,7 @@ void dm_runeup_pump(void) {
         if (!h || (int)*(uint32_t *)(h + 4) != cls_from) h = bag_item_of_cls(b, pl, cls_from);
         if (!h) { if (++g_up.wait > 120) up_fail("拿料超时"); return; }
         typedef int (*putfn)(uint64_t, uint64_t, int, int, int, void *);
-        uint64_t out[4] = {0, 0, 0, 0}; int r = ((putfn)(b + 0x3bdb10))(h, pl, PG_CUBE, 0xff, 0, out) & 1;
+        uint64_t out[4] = {0, 0, 0, 0}; int r = ((putfn)(b + DA(0x3bdb10)))(h, pl, PG_CUBE, 0xff, 0, out) & 1;
         LOG("符文升级：%u 放进魔盒 → %s", g_up.pid, r ? "已放" : "放不下");
         if (!r) { up_fail("魔盒放不下"); return; }
         g_up.st = 1; g_up.wait = 0; return;
@@ -379,7 +380,7 @@ void dm_runeup_pump(void) {
                 int take = g_up.want_rune - have_r; if (take < 1) take = 1; if (take > 9) take = 9;
                 static uint64_t fake[0x620 / 8]; memset(fake, 0, sizeof fake); fake[0x608 / 8] = r;
                 step_note(415);
-                ((void (*)(void *, int, int, int))(b + 0x39d9e0))(fake, 0, 0, take);
+                ((void (*)(void *, int, int, int))(b + DA(0x39d9e0)))(fake, 0, 0, take);
                 step_note(416);
                 LOG("符文升级：成叠取 %d 件到背包（%d 号 id %u）", take, RCP[g_up.m].from, id);
                 g_up.pid = id; g_up.st = 2; g_up.wait = 0; return; }
@@ -500,7 +501,7 @@ static void rune_name(uint8_t *b, uint64_t t, int no, char *out, size_t n) {   /
     uint64_t ir = *(uint64_t *)(t + 0x15c0); uint32_t in = *(uint32_t *)(t + 0x15c8); int cls = g_cls_rune[no];
     if (!ir || cls < 0 || (uint32_t)cls >= in) return;
     const char *c = (const char *)(ir + (uint64_t)cls * 0x1c0 + 0x80);
-    struct { const char *p; uint64_t k; } q = { c, 3 }; const char *s = ((const char *(*)(void *))(b + 0x7f5630))(&q);
+    struct { const char *p; uint64_t k; } q = { c, 3 }; const char *s = ((const char *(*)(void *))(b + DA(0x7f5630)))(&q);
     snprintf(out, n, "%s", s && *s ? s : c);
 }
 

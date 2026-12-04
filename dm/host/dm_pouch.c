@@ -41,6 +41,7 @@
 // Threads: dm_pouch_step on the game main thread (dm_world.c); UI message callback dm_pouch_on_uimsg (diag.c); stow / release / system notices in the server tick dm_pouch_srv_tick (hud_tick in diag.c);
 // persistence in the pre-commit hook pouch_hook on the disk-write thread (start of Commit in hle_fs.c, [2]).
 #include "dm_widget.h"
+#include "dm_port.h"
 #include "hle.h"
 #include "dm_i18n.h"
 #include <stdatomic.h>
@@ -73,16 +74,16 @@ int dm_vault_take_compare(uint32_t new_item_id, int *diff);
 // Comparison switch: off by default (review: the scoring is still coarse, so make it a switch; enable it with
 // DM_VAULT_COMPARE=1 in files/dm/env)
 static int vault_compare_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("DM_VAULT_COMPARE"); on = e && *e && strcmp(e, "0") != 0; } return on; }
-static uint64_t cli_player(void) { return ((uint64_t (*)(uint32_t))(B + 0x45f9d0))(*(uint32_t *)(B + 0x2d20e4c)); }
-static int is_rune_gem(uint64_t it) { int (*is)(uint64_t, int) = (int (*)(uint64_t, int))(B + 0x574bc0); return is(it, T_RUNE) || is(it, T_GEM); }
+static uint64_t cli_player(void) { return ((uint64_t (*)(uint32_t))(B + DA(0x45f9d0)))(*(uint32_t *)(B + DA(0x2d20e4c))); }
+static int is_rune_gem(uint64_t it) { int (*is)(uint64_t, int) = (int (*)(uint64_t, int))(B + DA(0x574bc0)); return is(it, T_RUNE) || is(it, T_GEM); }
 // 材料页（原版高级仓库第三页，每种一个固定格）收的东西里，一键存放管这些：三把钥匙、三件器官、四种精华、赦免之证、世界之石碎片、五种超级先祖召唤材料（ua1–ua5）。
 // 不收两种回复药剂 rvs / rvl（腰带和自动补药的货）。只在点「存放」时收：不自动捡、捡进背包也不自动收（符文 / 宝石才那样）
 // Of the things the materials page (the third page of the original advanced stash, one fixed cell per kind) accepts, one-tap deposit handles these: the three keys, the three organs, the four essences, Token of Absolution, Worldstone Shard, and the five uber ancient summoning materials (ua1–ua5).
 // The two rejuvenation potions rvs / rvl are not taken (they are stock for the belt and for auto-refill). Taken only when 「存放」(Deposit) is tapped: no auto-pickup, and no auto-deposit on entering the inventory either (only runes / gems work that way)
 static int is_mat(uint64_t it) { static const char k[][4] = { "pk1", "pk2", "pk3", "dhn", "bey", "mbr", "tes", "ceh", "bet", "fed", "toa", "xa1", "xa2", "xa3", "xa4", "xa5", "ua1", "ua2", "ua3", "ua4", "ua5" };
-    uint32_t c = ((uint32_t (*)(uint64_t))(B + 0x570260))(it) & 0xffffff; for (unsigned i = 0; i < sizeof k / sizeof *k; i++) if (!memcmp(&c, k[i], 3)) return 1; return 0; }
-static int is_charm(uint64_t it) { return ((int (*)(uint64_t, int))(B + 0x574bc0))(it, T_CHARM); }
-static uint32_t item_code(uint64_t it) { return ((uint32_t (*)(uint64_t))(B + 0x570260))(it); }
+    uint32_t c = ((uint32_t (*)(uint64_t))(B + DA(0x570260)))(it) & 0xffffff; for (unsigned i = 0; i < sizeof k / sizeof *k; i++) if (!memcmp(&c, k[i], 3)) return 1; return 0; }
+static int is_charm(uint64_t it) { return ((int (*)(uint64_t, int))(B + DA(0x574bc0)))(it, T_CHARM); }
+static uint32_t item_code(uint64_t it) { return ((uint32_t (*)(uint64_t))(B + DA(0x570260)))(it); }
 
 // 紫瓶（回复药剂）：小紫 rvs / 大紫 rvl。进囊、点图标喝都只认这两个码
 // Rejuvenation potions: small rvs / full rvl. Stowing and the button drink only recognise these two codes
@@ -90,7 +91,7 @@ static int is_rejuv(uint64_t it) { uint32_t c = item_code(it) & 0xffffffu; retur
 #define AUTO_RUNE_MAX 18   // 自动捡的符文只到 18 号（19 号 Lem 起让玩家手动捡，有仪式感）；宝石全捡 | Auto-picked runes only go up to No. 18 (from No. 19 Lem on, the player picks them up manually, for a sense of ceremony); all gems are picked up
 static int auto_ok(uint64_t it) {   // 自动拾取挑哪些：宝石全要；符文按物品码 rNN 的号 | Which ones auto pickup takes: all gems; runes by the number in the item code rNN
     if (!is_rune_gem(it)) return 0;
-    if (!((int (*)(uint64_t, int))(B + 0x574bc0))(it, T_RUNE)) return 1;
+    if (!((int (*)(uint64_t, int))(B + DA(0x574bc0)))(it, T_RUNE)) return 1;
     uint32_t c = item_code(it); const char *k = (const char *)&c;
     return k[0] == 'r' && k[1] >= '0' && k[1] <= '9' && k[2] >= '0' && k[2] <= '9' && (k[1] - '0') * 10 + (k[2] - '0') <= AUTO_RUNE_MAX;
 }
@@ -179,9 +180,9 @@ static int pouch_put(uint8_t *b, uint64_t G, uint64_t player, uint32_t id) {
     if (g_nu >= UMAX || g_nup >= 256) { LOG("【红】百宝囊：囊里 %d 件 / 待证明 %d 条已满，这件留在背包", g_nu, g_nup); return -2; }
     uint8_t buf[1024]; int len = dm_item_write(b, it, buf); if (!len || len > UBYTES) { LOG("【红】百宝囊：物品 id %u 位流 %d 字节，不收", id, len); return -3; }
     uitem u = { item_code(it), (uint16_t)len, { 0 } }; memcpy(u.bits, buf, (size_t)len); int x = *(int32_t *)(pp + 0x10), y = *(int32_t *)(pp + 0x14);
-    ((void (*)(uint64_t))(b + 0x55e430))(it);
-    ((void (*)(uint64_t, uint64_t, uint64_t, int, int, int, int, int, int))(b + 0x642f70))(G, player, it, 0x20, 4, 0, 0, y, x);
-    ((void (*)(uint64_t, uint64_t))(b + 0x658be0))(G, it);
+    ((void (*)(uint64_t))(b + DA(0x55e430)))(it);
+    ((void (*)(uint64_t, uint64_t, uint64_t, int, int, int, int, int, int))(b + DA(0x642f70)))(G, player, it, 0x20, 4, 0, 0, y, x);
+    ((void (*)(uint64_t, uint64_t))(b + DA(0x658be0)))(G, it);
     g_u[g_nu++] = u; upend *p = &g_up[g_nup++]; memset(p, 0, sizeof *p); p->put = 1; p->it = u; p->plen = (uint16_t)len; memcpy(p->pb, buf, (size_t)len);
     pouch_pub(); LOG("百宝囊：收进 %.3s（物品 id %u，背包格 %d,%d，位流 %d 字节）→ 囊里 %d 件", (const char *)&u.code, id, x, y, len, g_nu);
     return 1;
@@ -196,13 +197,13 @@ static int pouch_take(uint8_t *b, uint64_t G, uint64_t player) {
     uitem u = g_u[g_nu - 1]; uint64_t pp = *(uint64_t *)(player + 0x38), room = pp ? *(uint64_t *)(pp + 0x20) : 0; if (!room) return 0;
     uint64_t nu = dm_item_make(b, G, room, u.bits, u.len, NULL); if (!nu) { LOG("【红】百宝囊：%.3s 位流建不出物品，留在囊里", (const char *)&u.code); return 0; }
     uint64_t inv = *(uint64_t *)(player + 0x90); uint32_t cls = *(uint32_t *)(player + 4), fx = 0, fy = 0;   // 原版在格区找空位（同编年史取出） | The original game finds a free spot in the grid (same as chronicle retrieve)
-    if (!inv || cls > 7 || !((int (*)(uint64_t, uint64_t, int, uint32_t *, uint32_t *, int))(b + 0x55f620))(inv, nu, *(int32_t *)(b + 0x1dae684 + cls * 8 + 4), &fx, &fy, 0)) {
-        ((void (*)(uint64_t, uint64_t))(b + 0x658be0))(G, nu); return 0; }
-    uint64_t nd = *(uint64_t *)(nu + 0x10), ip = *(uint64_t *)(nu + 0x38); if (!nd || !ip) { ((void (*)(uint64_t, uint64_t))(b + 0x658be0))(G, nu); return 0; }
+    if (!inv || cls > 7 || !((int (*)(uint64_t, uint64_t, int, uint32_t *, uint32_t *, int))(b + DA(0x55f620)))(inv, nu, *(int32_t *)(b + DA(0x1dae684) + cls * 8 + 4), &fx, &fy, 0)) {
+        ((void (*)(uint64_t, uint64_t))(b + DA(0x658be0)))(G, nu); return 0; }
+    uint64_t nd = *(uint64_t *)(nu + 0x10), ip = *(uint64_t *)(nu + 0x38); if (!nd || !ip) { ((void (*)(uint64_t, uint64_t))(b + DA(0x658be0)))(G, nu); return 0; }
     *(uint8_t *)(nd + 0x55) = 0; *(int32_t *)(ip + 0x10) = (int32_t)fx; *(int32_t *)(ip + 0x14) = (int32_t)fy;
-    uint64_t one = nu, ox = 0; ((int (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))(b + 0x6f1940))(G, player, &one, &ox);
-    if (!*(uint64_t *)(nd + 0xa0)) { ((void (*)(uint64_t, uint64_t))(b + 0x658be0))(G, nu); LOG("【红】百宝囊：%.3s 放进背包没成（格 %u,%u），留在囊里", (const char *)&u.code, fx, fy); return 0; }
-    ((void (*)(uint64_t, uint64_t, uint64_t, int, int, int, int, int, uint64_t))(b + 0x642f70))(G, player, nu, 1, 2, 0, 0, 0, (uint64_t)(fx & 0xffff) | (uint64_t)fy << 16);
+    uint64_t one = nu, ox = 0; ((int (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))(b + DA(0x6f1940)))(G, player, &one, &ox);
+    if (!*(uint64_t *)(nd + 0xa0)) { ((void (*)(uint64_t, uint64_t))(b + DA(0x658be0)))(G, nu); LOG("【红】百宝囊：%.3s 放进背包没成（格 %u,%u），留在囊里", (const char *)&u.code, fx, fy); return 0; }
+    ((void (*)(uint64_t, uint64_t, uint64_t, int, int, int, int, int, uint64_t))(b + DA(0x642f70)))(G, player, nu, 1, 2, 0, 0, 0, (uint64_t)(fx & 0xffff) | (uint64_t)fy << 16);
     uint8_t buf[1024]; int len = dm_item_write(b, nu, buf);
     upend *p = &g_up[g_nup++]; memset(p, 0, sizeof *p); p->put = 0; p->it = u; p->nid = *(uint32_t *)(nu + 8);
     if (len > 0 && len <= UBYTES) { p->plen = (uint16_t)len; memcpy(p->pb, buf, (size_t)len); } else { p->plen = u.len; memcpy(p->pb, u.bits, u.len); LOG("【红】百宝囊：放好后的位流 %d 字节，用囊里那串作证据", len); }
@@ -217,13 +218,13 @@ static uint32_t pouch_take_code(uint8_t *b, uint64_t G, uint64_t player, uint32_
     uitem u = g_u[k]; uint64_t pp = *(uint64_t *)(player + 0x38), room = pp ? *(uint64_t *)(pp + 0x20) : 0; if (!room) return 0;
     uint64_t nu = dm_item_make(b, G, room, u.bits, u.len, NULL); if (!nu) { LOG("【红】百宝囊：%.3s 位流建不出物品，留在囊里", (const char *)&u.code); return 0; }
     uint64_t inv = *(uint64_t *)(player + 0x90); uint32_t cls = *(uint32_t *)(player + 4), fx = 0, fy = 0;
-    if (!inv || cls > 7 || !((int (*)(uint64_t, uint64_t, int, uint32_t *, uint32_t *, int))(b + 0x55f620))(inv, nu, *(int32_t *)(b + 0x1dae684 + cls * 8 + 4), &fx, &fy, 0)) {
-        ((void (*)(uint64_t, uint64_t))(b + 0x658be0))(G, nu); return 0; }
-    uint64_t nd = *(uint64_t *)(nu + 0x10), ip = *(uint64_t *)(nu + 0x38); if (!nd || !ip) { ((void (*)(uint64_t, uint64_t))(b + 0x658be0))(G, nu); return 0; }
+    if (!inv || cls > 7 || !((int (*)(uint64_t, uint64_t, int, uint32_t *, uint32_t *, int))(b + DA(0x55f620)))(inv, nu, *(int32_t *)(b + DA(0x1dae684) + cls * 8 + 4), &fx, &fy, 0)) {
+        ((void (*)(uint64_t, uint64_t))(b + DA(0x658be0)))(G, nu); return 0; }
+    uint64_t nd = *(uint64_t *)(nu + 0x10), ip = *(uint64_t *)(nu + 0x38); if (!nd || !ip) { ((void (*)(uint64_t, uint64_t))(b + DA(0x658be0)))(G, nu); return 0; }
     *(uint8_t *)(nd + 0x55) = 0; *(int32_t *)(ip + 0x10) = (int32_t)fx; *(int32_t *)(ip + 0x14) = (int32_t)fy;
-    uint64_t one = nu, ox = 0; ((int (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))(b + 0x6f1940))(G, player, &one, &ox);
-    if (!*(uint64_t *)(nd + 0xa0)) { ((void (*)(uint64_t, uint64_t))(b + 0x658be0))(G, nu); LOG("【红】百宝囊：%.3s 放进背包没成（格 %u,%u），留在囊里", (const char *)&u.code, fx, fy); return 0; }
-    ((void (*)(uint64_t, uint64_t, uint64_t, int, int, int, int, int, uint64_t))(b + 0x642f70))(G, player, nu, 1, 2, 0, 0, 0, (uint64_t)(fx & 0xffff) | (uint64_t)fy << 16);
+    uint64_t one = nu, ox = 0; ((int (*)(uint64_t, uint64_t, uint64_t *, uint64_t *))(b + DA(0x6f1940)))(G, player, &one, &ox);
+    if (!*(uint64_t *)(nd + 0xa0)) { ((void (*)(uint64_t, uint64_t))(b + DA(0x658be0)))(G, nu); LOG("【红】百宝囊：%.3s 放进背包没成（格 %u,%u），留在囊里", (const char *)&u.code, fx, fy); return 0; }
+    ((void (*)(uint64_t, uint64_t, uint64_t, int, int, int, int, int, uint64_t))(b + DA(0x642f70)))(G, player, nu, 1, 2, 0, 0, 0, (uint64_t)(fx & 0xffff) | (uint64_t)fy << 16);
     uint8_t buf[1024]; int len = dm_item_write(b, nu, buf);
     upend *p = &g_up[g_nup++]; memset(p, 0, sizeof *p); p->put = 0; p->it = u; p->nid = *(uint32_t *)(nu + 8);
     if (len > 0 && len <= UBYTES) { p->plen = (uint16_t)len; memcpy(p->pb, buf, (size_t)len); } else { p->plen = u.len; memcpy(p->pb, u.bits, u.len); }
@@ -254,7 +255,7 @@ static void stash_diag(uint8_t *b, uint64_t G, uint64_t player, uint32_t tq) {
         for (int j = 0; u && j < 4096; j++) { if (*(uint32_t *)(u + 8) == uid) break; u = *(uint64_t *)(u + 0x158); }
         uint32_t ty = u ? *(uint32_t *)u : 0xffffffffu, lv = u ? *(uint8_t *)(u + 0x1bd) : 0xff;
         uint64_t pg = 0; int cap = -1;
-        if (u && lv >= 1 && lv <= 3) { uint64_t pp = *(uint64_t *)(b + 0x2d64a18 + (uint64_t)lv * 16);
+        if (u && lv >= 1 && lv <= 3) { uint64_t pp = *(uint64_t *)(b + DA(0x2d64a18) + (uint64_t)lv * 16);
             if (pp > 0x10000 && (pp & 7) == 0) { pg = pp; cap = *(int32_t *)(pp + 0x2d0); } }
         LOG("高级仓库诊断：附属单位 %u 类 %d 标志 %d → 服务端单位 %p 类型 %u 层级 %u 页 %p 容量 %d", uid, cls, fl, (void *)u, ty, lv, (void *)pg, cap); }
     LOG("高级仓库诊断：附属单位 %d 个；adv_stash_unit=%u", k, adv_stash_unit(player));
@@ -266,7 +267,7 @@ static void move_to_stash(uint8_t *b, uint64_t G, uint64_t player, uint32_t id, 
     // the server picks its branch by it. Sending 1 takes another branch: the packet is accepted and nothing happens -- that is exactly why
     // runes / gems never reached the stash in 2.4.x and the misleading "that stack is full" notice showed up.
     uint8_t pk[25] = { 0x63 }; memcpy(pk + 5, &id, 4); memcpy(pk + 9, &unit, 4);
-    *(uint32_t *)(G + 0x19050) = 1; ((void (*)(uint64_t, uint64_t, uint8_t *, uint32_t))(b + 0x6e5b40))(G, player, pk, 25); *(uint32_t *)(G + 0x19050) = 0;
+    *(uint32_t *)(G + 0x19050) = 1; ((void (*)(uint64_t, uint64_t, uint8_t *, uint32_t))(b + DA(0x6e5b40)))(G, player, pk, 25); *(uint32_t *)(G + 0x19050) = 0;
 }
 // 主线程（客户端）发同一条 0x63：走游戏自己的发包函数 main+0x2ceab0，服务端在它自己那一拍按原版规则收包。
 // 不再从服务端拍直接跳收包处理函数——那样是重入，「刚合成的物品」走这条路实测会把游戏打崩。
@@ -276,7 +277,7 @@ static void move_to_stash(uint8_t *b, uint64_t G, uint64_t player, uint32_t id, 
 static void stash63_send(uint32_t id, uint32_t unit) {
     uint8_t pk[25]; memset(pk, 0, sizeof pk); pk[0] = 0x63;   // [1] = 0，同原版双击（见 move_to_stash 的注释） | [1] = 0, same as the original double-click (see move_to_stash)
     memcpy(pk + 5, &id, 4); memcpy(pk + 9, &unit, 4);
-    ((void (*)(const uint8_t *, int))(B + 0x2ceab0))(pk, 25);
+    ((void (*)(const uint8_t *, int))(B + DA(0x2ceab0)))(pk, 25);
     LOG("存放：物品 id %u → 客户端发原版移到仓库（高级仓库单位 %u）", id, unit);
 }
 
@@ -347,7 +348,7 @@ void dm_pouch_c2s(uint64_t *regs) {   // regs：x0 游戏、x1 玩家、x2 包�
             if (dg) { char hx[3 * 32 + 1]; int k = 0; for (uint32_t i = 0; i < len && i < 32; i++) k += snprintf(hx + k, sizeof hx - (size_t)k, "%02x", pk[i]); hx[k] = 0; LOG("珍宝匣诊断：客户端原始包 len %u [%s]", len, hx); }
             if (pass) return; }
         uint64_t dm_diag_srv_item(uint32_t); uint64_t it = dm_diag_srv_item(id); if (!it || !bag_item(player, id) || !(is_rune_gem(it) || is_mat(it))) return;
-        uint32_t unit = adv_stash_unit(player); int near = ((int (*)(uint64_t, uint64_t, int, int))(B + 0x650d10))(G, player, 0x10b, 0x32) & 1; if (!unit || !near) return;
+        uint32_t unit = adv_stash_unit(player); int near = ((int (*)(uint64_t, uint64_t, int, int))(B + DA(0x650d10)))(G, player, 0x10b, 0x32) & 1; if (!unit || !near) return;
         uint32_t code = item_code(it);
         if (adv_stack_full(G, player, code)) { if (pk[0] == 0x55) g_c2s_full = 1; LOG("珍宝匣：%.3s（id %u）按住确认键移到%s页，高级仓库那一格已叠满 → 照原样移过去", (const char *)&code, id, pk[0] == 0x55 ? "共享" : "个人"); return; }
         static uint8_t st[25]; memset(st, 0, sizeof st); st[0] = 0x63; memcpy(st + 5, &id, 4); memcpy(st + 9, &unit, 4); regs[2] = (uint64_t)(uintptr_t)st; regs[3] = 25;
@@ -355,7 +356,7 @@ void dm_pouch_c2s(uint64_t *regs) {   // regs：x0 游戏、x1 玩家、x2 包�
     if (len != 13 || pk[0] != 0x45) return;
     uint32_t id; memcpy(&id, pk + 1, 4); if (!id || id != g_pick_id) return;   // 不是刚从背包拿起的那件（比如从别的页拖过来的）：不管 | not the item just picked up from the inventory (e.g. dragged from another page): ignore
     uint64_t dm_diag_srv_item(uint32_t); uint64_t it = dm_diag_srv_item(id); if (!it || !(is_rune_gem(it) || is_mat(it))) return;
-    uint32_t unit = adv_stash_unit(player); int near = ((int (*)(uint64_t, uint64_t, int, int))(B + 0x650d10))(G, player, 0x10b, 0x32) & 1; if (!unit || !near || g_c2s_nq >= 8) return;
+    uint32_t unit = adv_stash_unit(player); int near = ((int (*)(uint64_t, uint64_t, int, int))(B + DA(0x650d10)))(G, player, 0x10b, 0x32) & 1; if (!unit || !near || g_c2s_nq >= 8) return;
     uint32_t code = item_code(it);
     if (adv_stack_full(G, player, code)) { g_c2s_full = 1; LOG("珍宝匣：%.3s（id %u）拖进共享页，高级仓库那一格已叠满 → 照原样落在共享页那格，提示一次", (const char *)&code, id); return; }
     static uint8_t alt[17]; uint32_t zero = 0; alt[0] = 0x18; memcpy(alt + 1, &id, 4); memcpy(alt + 5, &g_pick_x, 4); memcpy(alt + 9, &g_pick_y, 4); memcpy(alt + 13, &zero, 4);
@@ -384,9 +385,9 @@ static pick g_pk[16];
 // (+8 unit id, +0 type, +0x158 next); its item list is walked as in bag_item, and the stack count is item data +0x9c (as in the server's
 // adv_stack_full). When the unit or its item container is not found, the rune is picked up as usual
 static int rune_stack_full(uint64_t pl, uint64_t it) {
-    if (!((int (*)(uint64_t, int))(B + 0x574bc0))(it, T_RUNE)) return 0;
+    if (!((int (*)(uint64_t, int))(B + DA(0x574bc0)))(it, T_RUNE)) return 0;
     uint32_t sid = adv_stash_unit(pl), code = item_code(it); if (!sid) return 0;
-    for (uint64_t u = *(uint64_t *)(B + 0x2d603a0 + 8 * (sid & 0x7f)); u; u = *(uint64_t *)(u + 0x158)) {
+    for (uint64_t u = *(uint64_t *)(B + DA(0x2d603a0) + 8 * (sid & 0x7f)); u; u = *(uint64_t *)(u + 0x158)) {
         if (*(uint32_t *)(u + 8) != sid || *(uint32_t *)u != 0) continue;
         uint64_t iv = *(uint64_t *)(u + 0x90); if (!iv || *(uint32_t *)iv != 0x01020304) return 0;
         for (uint64_t x = *(uint64_t *)(iv + 0x10), k = 0; x && k < 2048; k++) { uint64_t d = *(uint64_t *)(x + 0x10); if (!d) break;
@@ -421,12 +422,12 @@ static void auto_pick(uint64_t pl, uint64_t fr) {
     // 测试开关 DM_TEST_PICK=<帧>:<物品码>（造现场用）：到帧替「玩家自己」捡地上这种物品一件——客户端发原版捡起包 0x16，同玩家点地面；不进 g_pk，验「玩家自己捡的也收」
     // Test switch DM_TEST_PICK=<frame>:<item code> (for test setup): at that frame, pick up one item of this kind from the ground on behalf of "the player themselves" -- the client sends the original pick-up packet 0x16, same as the player tapping the ground; it does not enter g_pk, verifying "items the player picks up themselves are stowed too"
     { static int at = -1; static char code[5]; if (at < 0) { const char *e = getenv("DM_TEST_PICK"); at = e && sscanf(e, "%d:%4s", &at, code) == 2 ? at : 0; }
-      if (at > 0 && fr >= (uint64_t)at) for (int k = 0; k < 128 && at > 0; k++) for (uint64_t it = *(uint64_t *)(B + 0x2d603a0 + 4 * 0x400 + k * 8); it; it = *(uint64_t *)(it + 0x158)) {
+      if (at > 0 && fr >= (uint64_t)at) for (int k = 0; k < 128 && at > 0; k++) for (uint64_t it = *(uint64_t *)(B + DA(0x2d603a0) + 4 * 0x400 + k * 8); it; it = *(uint64_t *)(it + 0x158)) {
           uint32_t c = item_code(it); uint64_t ip = *(uint64_t *)(it + 0x38); if (*(uint32_t *)(it + 0xc) != 3 || !ip || memcmp(&c, code, strlen(code))) continue;
           uint32_t id = *(uint32_t *)(it + 8), one = 1; int x = *(int32_t *)(ip + 0x10), y = *(int32_t *)(ip + 0x14); uint8_t pk[17] = { 0x16 }; memcpy(pk + 1, &id, 4); memcpy(pk + 5, &x, 4); memcpy(pk + 9, &y, 4); memcpy(pk + 13, &one, 4);
-          ((void (*)(const uint8_t *, int))(B + 0x2ceab0))(pk, 17); LOG("测试 DM_TEST_PICK：帧 %llu 替玩家捡地上 %s（id %u）", (unsigned long long)fr, code, id); at = 0; break; } }
+          ((void (*)(const uint8_t *, int))(B + DA(0x2ceab0)))(pk, 17); LOG("测试 DM_TEST_PICK：帧 %llu 替玩家捡地上 %s（id %u）", (unsigned long long)fr, code, id); at = 0; break; } }
     uint32_t want = 0, wcode = 0; int wx = 0, wy = 0;
-    for (int k = 0; k < 128; k++) for (uint64_t it = *(uint64_t *)(B + 0x2d603a0 + 4 * 0x400 + k * 8); it; it = *(uint64_t *)(it + 0x158)) {
+    for (int k = 0; k < 128; k++) for (uint64_t it = *(uint64_t *)(B + DA(0x2d603a0) + 4 * 0x400 + k * 8); it; it = *(uint64_t *)(it + 0x158)) {
         if (*(uint32_t *)(it + 0xc) != 3 || !(is_rune_gem(it) || is_rejuv(it))) continue;   // 地上的符文 / 宝石 / 紫瓶：都记下（紫瓶的捡取由 dm_potpick.c 负责） | Runes / gems / rejuvenation potions on the ground: record them all (the potion pickup itself is dm_potpick.c's job)
         uint32_t id = *(uint32_t *)(it + 8); gnd_add(id);
         uint64_t ip = *(uint64_t *)(it + 0x38); if (want || !ip) continue; int x = *(int32_t *)(ip + 0x10), y = *(int32_t *)(ip + 0x14);
@@ -445,7 +446,7 @@ static void auto_pick(uint64_t pl, uint64_t fr) {
     int slot = -1; for (int i = 0; i < 16 && slot < 0; i++) if (!g_pk[i].st) slot = i; if (slot < 0) return;
     g_pk[slot] = (pick){ want, wcode, fr, 1 };
     uint8_t pk[17] = { 0x16 }; uint32_t one = 1; memcpy(pk + 1, &want, 4); memcpy(pk + 5, &wx, 4); memcpy(pk + 9, &wy, 4); memcpy(pk + 13, &one, 4);
-    ((void (*)(const uint8_t *, int))(B + 0x2ceab0))(pk, 17);
+    ((void (*)(const uint8_t *, int))(B + DA(0x2ceab0)))(pk, 17);
     LOG("百宝囊：地上 %.3s（id %u）在 %d,%d（玩家 %d,%d）→ 发捡起包", (const char *)&wcode, want, wx, wy, px, py);
 }
 
@@ -541,11 +542,11 @@ static int ours(uint64_t w) { const char *nm = w ? (const char *)*(uint64_t *)(w
     return nm && (!strncmp(nm, "TouchPouch", 10) || !strncmp(nm, "TouchRejuv", 10) || !strncmp(nm, "TouchStore", 10) || !strncmp(nm, "TouchRc", 7) || !strncmp(nm, "TouchRuneCraft", 14)); }
 static void w_move(uint64_t w, int x, int y) { if (!ours(w)) return; int32_t *r = (int32_t *)(w + 0x70); if (r[0] == x && r[1] == y) return; r[0] = x; r[1] = y; ((void (*)(uint64_t))*(uint64_t *)(*(uint64_t *)w + 0x10))(w); }
 static void w_text(uint64_t w, const char *s) {   // 文字控件改字（虚表 main+0x20ba4c8，串 +0x88 / 长 +0x90，改完 0xadc434 重排；同 dm_vault_ui.c vu_text） | Change a text widget's text (vtable main+0x20ba4c8, string +0x88 / length +0x90, re-layout with 0xadc434 after changing; same as vu_text in dm_vault_ui.c)
-    if (!ours(w) || *(uint64_t *)w - (uint64_t)(uintptr_t)B != 0x20ba4c8) return; size_t n = strlen(s);
+    if (!ours(w) || *(uint64_t *)w - (uint64_t)(uintptr_t)B != DA(0x20ba4c8)) return; size_t n = strlen(s);
     if (*(uint64_t *)(w + 0x90) == n && !memcmp(*(const char **)(w + 0x88), s, n)) return;
-    ((void (*)(uint64_t, const char *, uint64_t))(B + 0x136e5c))(w + 0x88, s, n); ((void (*)(uint64_t))(B + 0xadc434))(w); }
+    ((void (*)(uint64_t, const char *, uint64_t))(B + DA(0x136e5c)))(w + 0x88, s, n); ((void (*)(uint64_t))(B + DA(0xadc434)))(w); }
 static const char *str_of(uint32_t code) { char k[5] = { 0 }; memcpy(k, &code, 4); for (int i = 3; i >= 0 && k[i] == ' '; i--) k[i] = 0;   // 物品名：原版字符串（键 = 物品码，同 dm_kills.c str_of） | Item name: original game string (key = item code, same as str_of in dm_kills.c)
-    struct { const char *k; uint64_t n; } s = { k, strlen(k) }; const char *r = dm_untag(((const char *(*)(void *))(B + 0x7f5630))(&s)); return r && *r ? r : "?"; }   /* 跳过西语串首的性别标记 | Skip the gender marker at the start of Spanish strings */
+    struct { const char *k; uint64_t n; } s = { k, strlen(k) }; const char *r = dm_untag(((const char *(*)(void *))(B + DA(0x7f5630)))(&s)); return r && *r ? r : "?"; }   /* 跳过西语串首的性别标记 | Skip the gender marker at the start of Spanish strings */
 static int g_tip;
 // ---------- 符文合成弹框（储藏箱页脚按钮点开；12 行「N# ×数量」+「合成」） ----------
 // Rune-craft popup (opened by the stash-footer button; 12 rows of "N# x count" + a Craft button)
@@ -605,14 +606,14 @@ static void tip_show(uint64_t root, int on) {
 // 交互层（游戏主线程，按下那一刻的命中查询，dm_cursor.c）：清单开着时点哪都先收清单、这一下不做别的（同编年史说明框）；点百宝囊框本身照常（再点一次收起）
 // Interaction layer (game main thread, the hit query at the moment of press, dm_cursor.c): while the list is open, a tap anywhere first closes the list and does nothing else (same as the chronicle info box); tapping the pouch box itself works as usual (tapping again closes it)
 int dm_pouch_tip_gate(int x, int y) {
-    if (!g_tip || !B) return 0; uint64_t root = *(uint64_t *)(B + 0x2f05458), box = find_w(root, "TouchPouch", 1);
+    if (!g_tip || !B) return 0; uint64_t root = *(uint64_t *)(B + DA(0x2f05458)), box = find_w(root, "TouchPouch", 1);
     if (box && (((int (*)(uint64_t, uint64_t))*(uint64_t *)(*(uint64_t *)box + 0x48))(box, (uint64_t)(uint32_t)x | ((uint64_t)(uint32_t)y << 32)) & 1)) return 0;
     tip_show(root, 0); LOG("百宝囊：点了清单外 → 收起清单，这一下不做别的"); return 1;
 }
 static void ui_pump(void) {
     // 百宝囊的控件全部插在物品栏布局里（pouch_layout.py）：先取物品栏面板（界面根的直接子控件，dm_widget.h），再在面板里找；物品栏没开就不扫整棵界面树
     // All of the pouch widgets are inserted into the inventory layout (pouch_layout.py): first get the inventory panel (a direct child of the UI root, dm_widget.h), then search inside it; when the inventory is not open, the whole UI tree is not scanned
-    uint64_t root = *(uint64_t *)(B + 0x2f05458), inv = root ? dm_ui_top(root, "PlayerInventoryExpansionLayout") : 0, boxw = inv ? find_w(inv, "TouchPouchBox", 3) : 0;
+    uint64_t root = *(uint64_t *)(B + DA(0x2f05458)), inv = root ? dm_ui_top(root, "PlayerInventoryExpansionLayout") : 0, boxw = inv ? find_w(inv, "TouchPouchBox", 3) : 0;
     if (dm_ui_top_chk_on()) { uint64_t old = root ? find_w(root, "TouchPouchBox", 2) : 0; if (old != boxw) { static int k; if (k++ < 20) LOG("【红】百宝囊对拍：TouchPouchBox 新找法 %#llx、旧找法 %#llx", (unsigned long long)boxw, (unsigned long long)old); } }
     if (!boxw) return;
     int gp = dm_custom_get("gem_pick"), sb = dm_custom_get("store_btn");
@@ -636,23 +637,23 @@ static void ui_pump(void) {
 // mouse click is sent, so it cannot land on the rune cells underneath)
 void dm_pouch_rc_tap(const char *arg) {
     if (!B || !arg) return;
-    int i = atoi(arg + 10); uint64_t root = *(uint64_t *)(B + 0x2f05458);
+    int i = atoi(arg + 10); uint64_t root = *(uint64_t *)(B + DA(0x2f05458));
     int no = (i >= 0 && i < g_rc_n && i < 32) ? g_rc_no[i] : 0;
     if (no > 0) { char why[200] = ""; int r = dm_runeup_start(no, why, sizeof why);
         LOG("%s符文合成：点第 %d 行 → %d 号 %s", r ? "【红】" : "", i + 1, no, r ? why : "开始");
         snprintf(g_notice, sizeof g_notice, r ? "符文合成没开始：%s" : "开始合成 %d 号", r ? why : no); atomic_store(&g_notice_req, 1); }
-    if (*(uint8_t *)(B + 0x2d5ff60)) rc_show(root, 0);   // 面板还开着才收弹框 | close the popup only while the panel is still there
+    if (*(uint8_t *)(B + DA(0x2d5ff60))) rc_show(root, 0);   // 面板还开着才收弹框 | close the popup only while the panel is still there
 }
 int dm_rc_open(void) { return g_rc; }   // 弹框开着？交互层用 | popup open? used by the interaction layer
-void dm_rc_close(void) { if (B) { uint64_t root = *(uint64_t *)(B + 0x2f05458); if (root) rc_show(root, 0); } }
+void dm_rc_close(void) { if (B) { uint64_t root = *(uint64_t *)(B + DA(0x2f05458)); if (root) rc_show(root, 0); } }
 void dm_pouch_on_uimsg(const char *cat, const char *act, const char *arg) {   // 界面消息回调（diag.c）：我们的两个按钮发 ClosePanel:TouchPouch / TouchStore | UI message callback (diag.c): our two buttons send ClosePanel:TouchPouch / TouchStore
     if (!cat || !act || !arg || strcmp(cat, "PanelManager") || strcmp(act, "ClosePanel")) return;
     if (!strcmp(arg, "TouchPouch")) atomic_store(&g_pouch_tap, 1);
     if (!strcmp(arg, "TouchRuneCraft")) {   // 符文合成按钮：开/关弹框 | rune-craft button: toggle the popup
-        uint64_t root = *(uint64_t *)(B + 0x2f05458);
+        uint64_t root = *(uint64_t *)(B + DA(0x2f05458));
         LOG("符文合成：点了按钮（弹框现在 %s）", g_rc ? "开着 → 关" : "关着 → 开");
         rc_show(root, !g_rc); return; }
-    if (!strcmp(arg, "TouchRcClose")) { uint64_t root = *(uint64_t *)(B + 0x2f05458); rc_show(root, 0); LOG("符文合成：关了弹框（点了关闭）"); return; }
+    if (!strcmp(arg, "TouchRcClose")) { uint64_t root = *(uint64_t *)(B + DA(0x2f05458)); rc_show(root, 0); LOG("符文合成：关了弹框（点了关闭）"); return; }
     if (!strncmp(arg, "TouchRcRow", 10) && strncmp(arg + 10, "Bg", 2)) { dm_pouch_rc_tap(arg); return; }   // 点某一行 → 合一个那一号 | a row was tapped -> craft one of that rune
     else if (!strcmp(arg, "TouchStore") || !strcmp(arg, "TouchPadStore")) atomic_store(&g_store_req, 1);   // TouchPadStore = 手柄版暂停菜单的「存放」行（touch_layout.py pad_pause） | TouchPadStore = the "Deposit" row of the controller pause menu (touch_layout.py pad_pause)
     else if (!strcmp(arg, "TouchRejuvS")) atomic_store(&g_rejuv_req, 1);   // 小紫框：从囊里取一瓶补到腰带 | small rejuv box: take one from the pouch and top up the belt
@@ -682,7 +683,7 @@ void dm_pouch_srv_tick(uint8_t *b, uint64_t G, uint64_t player) {
     B = b; uint32_t tq = *(uint32_t *)(G + 0x170);
     if (player != lp) { lp = player; uint64_t pd = *(uint64_t *)(player + 0x10); pthread_mutex_lock(&g_umu); strlcpy(g_uchar, pd ? (const char *)pd : "", sizeof g_uchar); pouch_load(); g_uload = 1; pthread_mutex_unlock(&g_umu); }   // 进局（换了玩家单位）读一次 | Read once on entering a run (the player unit changed)
 
-    int near = ((int (*)(uint64_t, uint64_t, int, int))(b + 0x650d10))(G, player, 0x10b, 0x32) & 1; atomic_store(&g_near_pub, near);
+    int near = ((int (*)(uint64_t, uint64_t, int, int))(b + DA(0x650d10)))(G, player, 0x10b, 0x32) & 1; atomic_store(&g_near_pub, near);
     if (!near && g_nfail) { g_nfail = 0; LOG("百宝囊：离开储藏箱 → 清除「存不进」名单，下次开箱重新试"); }   // 原版「移到仓库」用的同一个判断：50 以内有储藏箱物件 267 | The same check the original game's "move to stash" uses: a stash object 267 within 50
     uint32_t unit = adv_stash_unit(player); int go63 = near && unit;
     if (atomic_load(&g_stash_open)) stash_diag(b, G, player, tq);
@@ -694,9 +695,9 @@ void dm_pouch_srv_tick(uint8_t *b, uint64_t G, uint64_t player) {
             if (nid) {
                 g_dontstow[g_ndont++ % 32] = nid;
                 uint64_t it = bag_item(player, nid), inv = *(uint64_t *)(player + 0x90); uint32_t slot = 0;
-                if (it && inv && ((int (*)(uint64_t, uint64_t, uint32_t *, int))(b + 0x561de0))(inv, it, &slot, 1)) {   // 原版腰带找位：能进就直接塞腰带
+                if (it && inv && ((int (*)(uint64_t, uint64_t, uint32_t *, int))(b + DA(0x561de0)))(inv, it, &slot, 1)) {   // 原版腰带找位：能进就直接塞腰带
                     struct { uint32_t slot; uint8_t fixed; } tgt = { slot, 1 };
-                    ((void (*)(uint64_t, uint64_t, uint8_t, int, void *))(b + 0x3c1cd0))(it, player, *(uint8_t *)(*(uint64_t *)(it + 0x10) + 0x55), 1, &tgt);
+                    ((void (*)(uint64_t, uint64_t, uint8_t, int, void *))(b + DA(0x3c1cd0)))(it, player, *(uint8_t *)(*(uint64_t *)(it + 0x10) + 0x55), 1, &tgt);
                     LOG("紫瓶：从百宝囊取出一瓶 %.3s（新 id %u）→ 放进腰带槽 %u", r == 1 ? "rvs" : "rvl", nid, slot); }
                 else LOG("紫瓶：取出一瓶 %.3s（新 id %u）但腰带放不进 → 留在背包", r == 1 ? "rvs" : "rvl", nid); }
             else LOG("紫瓶：囊里没有 %.3s / 背包放不下，补不了腰带", r == 1 ? "rvs" : "rvl"); } }
@@ -721,7 +722,7 @@ void dm_pouch_srv_tick(uint8_t *b, uint64_t G, uint64_t player) {
               if (kind == 0x55) { memcpy(pk + 5, &sh, 4); memcpy(pk + 13, &x, 2); memcpy(pk + 15, &y, 2); pk[17] = 4; pk[21] = 0x0d; pk[23] = 9; ln = 29; }
               else { memcpy(pk + 9, &x, 2); memcpy(pk + 11, &y, 2); pk[13] = 4; pk[17] = 0x0d; pk[19] = 9; ln = 21; }
               LOG("测试 DM_TEST_HOLDY：拍 %u 对背包里的 %s（id %u，格 %u,%u）代发 0x%02x", tq, code, id, x, y, kind);
-              *(uint32_t *)(G + 0x19050) = 1; ((void (*)(uint64_t, uint64_t, uint8_t *, uint32_t))(b + 0x6e5b40))(G, player, pk, (uint32_t)ln); *(uint32_t *)(G + 0x19050) = 0; } } }
+              *(uint32_t *)(G + 0x19050) = 1; ((void (*)(uint64_t, uint64_t, uint8_t *, uint32_t))(b + DA(0x6e5b40)))(G, player, pk, (uint32_t)ln); *(uint32_t *)(G + 0x19050) = 0; } } }
     for (int i = 0; i < g_c2s_nq; i++) { uint32_t id = g_c2s_q[i];   // 拖进共享页被改道放回背包的（dm_pouch_c2s）：人还在箱子旁就发原版移到仓库 | items dragged into the shared tab and rerouted back to the inventory (dm_pouch_c2s): if still at the stash, send the game's move-to-stash
         if (go63 && bag_item(player, id)) { move_to_stash(b, G, player, id, unit); if (nw < 64) wl[nw++] = (watch){ id, tq }; LOG("珍宝匣：物品 id %u 已回到背包 → 原版移到仓库（高级仓库单位 %u）", id, unit); }
         else LOG("珍宝匣：物品 id %u 改道后%s，留在背包", id, go63 ? "不在背包里" : "人已离开储藏箱"); }
